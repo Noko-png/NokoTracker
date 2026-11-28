@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.42
+
+- Der Trainingsverlauf zeigt Datum, Plan und Anzahl der Sätze in einer kompakten Tabelle. Übungen, Sätze und Notizen lassen sich je Einheit aufklappen.
+
 ## 3.1.41
 
 - Im Trainingstab zeigt **Alle Einheiten anzeigen** den vollständigen Trainingsverlauf des ausgewählten Profils mit Übungen und Sätzen. Die kompakte Ansicht zeigt die fünf neuesten Einheiten.

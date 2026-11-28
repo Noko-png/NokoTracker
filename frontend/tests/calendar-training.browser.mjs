@@ -247,29 +247,62 @@ try {
     for (const offset of [-21, -7, -300, -14, -3, -35]) {
       await request("/training/sessions", "POST", {
         trained_at: `${dateAfter(offset)}T12:00:00`, plan_id: planA.id, user_id: 1,
+        notes: offset === -300 ? "Notiz zur ersten Einheit" : null,
         sets: [{ exercise_id: planA.exercises[0].id, reps: 11, weight_kg: 67.5, notes: offset === -300 ? "Erster Satz im Verlauf" : null }],
       });
     }
     await clickText(".nav-list", "Training");
     await clickText(".topbar-actions", "Aktualisieren");
-    const historyDates = "Array.from(document.querySelectorAll('.training-page .training-session-meta strong'), date => date.textContent)";
+    const history = ".training-history-panel";
+    const historyDates = `Array.from(document.querySelectorAll('${history} .training-session-row time'), date => date.textContent)`;
+    const historyDetails = `${history} .training-session-details`;
     const expectedDates = [2, -3, -7, -14, -21, -35, -300].map(offset =>
       dateFromLocalValue(dateAfter(offset)).toLocaleDateString("de-DE", { dateStyle: "medium" }),
     );
     await waitFor(`${historyDates}.length === 5`);
     assert.deepEqual(await evaluate(historyDates), expectedDates.slice(0, 5));
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${history} table thead th'), cell => cell.textContent)`),
+      ["Datum", "Plan", "Sätze"]);
     await clickText(".training-page", "Alle Einheiten anzeigen");
     await waitFor(`${historyDates}.length === 7`);
     assert.deepEqual(await evaluate(historyDates), expectedDates);
-    const oldest = await evaluate("Array.from(document.querySelectorAll('.training-page .training-session-item')).at(-1).textContent");
-    assert.ok(oldest.includes(planA.name));
-    assert.ok(oldest.includes(planA.exercises[0].name));
-    assert.match(oldest, /67,5 kg.*11 Wdh\..*Erster Satz im Verlauf/);
+    assert.equal(await evaluate(`!!document.querySelector('${historyDetails}')`), false);
+    assert.ok(await evaluate(`Array.from(document.querySelectorAll('${history} .training-session-row'), row => row.getBoundingClientRect().height)
+      .every(height => height > 0 && height <= 44)`), `${width}px collapsed history rows must stay on a single line`);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"));
+    await screenshot(`frontend-screenshot-training-history-${width}.png`, history);
+
+    const oldestRow = `${history} tr:has(time[datetime="${dateAfter(-300)}"])`;
+    const oldestToggle = `${oldestRow} .training-session-toggle`;
+    assert.ok((await evaluate(`document.querySelector('${oldestToggle}').textContent`)).includes(planA.name));
+    assert.equal(await evaluate(`document.querySelector('${oldestRow} .training-session-count').textContent`), "1");
+    await click(oldestToggle);
+    await waitFor(`!!document.querySelector('${historyDetails}')`);
+    assert.equal(await evaluate(`document.querySelector('${oldestToggle}').getAttribute('aria-expanded')`), "true");
+    const details = await evaluate(`document.getElementById(document.querySelector('${oldestToggle}').getAttribute('aria-controls')).textContent`);
+    assert.ok(details.includes(planA.exercises[0].name));
+    assert.ok(details.includes("Notiz zur ersten Einheit"));
+    assert.match(details, /67,5 kg.*11 Wdh\..*Erster Satz im Verlauf/);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"));
+    await screenshot(`frontend-screenshot-training-history-expanded-${width}.png`, history);
+
+    await click(oldestToggle);
+    await waitFor(`!document.querySelector('${historyDetails}')`);
+    await click(oldestToggle);
+    await waitFor(`!!document.querySelector('${historyDetails} [title="Einheit löschen"]')`);
+    await evaluate(`(() => {
+      const confirm = window.confirm;
+      window.confirm = () => true;
+      try { document.querySelector('${historyDetails} [title="Einheit löschen"]').click(); }
+      finally { window.confirm = confirm; }
+    })()`);
+    await waitFor(`${historyDates}.length === 6 && !document.querySelector('${historyDetails}')`);
+    assert.deepEqual(await evaluate(historyDates), expectedDates.slice(0, -1));
     await clickText(".training-page", "Weniger anzeigen");
     await waitFor(`${historyDates}.length === 5`);
     assert.deepEqual(await evaluate(historyDates), expectedDates.slice(0, 5));
     assert.deepEqual(browserErrors, []);
-    console.log(`PASS ${width}px: training rotation, calendar completion and the complete training history`);
+    console.log(`PASS ${width}px: training rotation, calendar completion and the compact history table with expandable sessions`);
     await send("Page.navigate", { url: "about:blank" });
   }
 } finally {

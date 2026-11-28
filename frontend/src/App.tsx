@@ -72,7 +72,7 @@ import type {
   SetStateAction,
   TouchEvent as ReactTouchEvent,
 } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   API_BASE_URL,
@@ -591,7 +591,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.41";
+const appVersion = "3.1.42";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -5068,72 +5068,105 @@ function groupTrainingSessionSets(session: TrainingSession): TrainingSessionSetG
   }));
 }
 
-function TrainingSessionList({
+function TrainingSessionRow({
+  onDeleteSession,
+  session,
+}: {
+  onDeleteSession: (id: number) => void;
+  session: TrainingSession;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
+  const date = getLocalDate(new Date(session.trained_at));
+  const dateLabel = formatDate(date);
+  const planName = session.plan.name;
+
+  return (
+    <>
+      <tr className="training-session-row">
+        <th scope="row"><time dateTime={date}>{dateLabel}</time></th>
+        <td className="training-session-plan">
+          <button
+            aria-controls={expanded ? detailsId : undefined}
+            aria-expanded={expanded}
+            aria-label={`Details für ${planName} am ${dateLabel}`}
+            className="training-session-toggle"
+            onClick={() => setExpanded((open) => !open)}
+            type="button"
+          >
+            <ChevronRight aria-hidden="true" size={16} />
+            <span>{planName}</span>
+          </button>
+        </td>
+        <td className="training-session-count">{session.sets.length}</td>
+      </tr>
+      {expanded && (
+        <tr className="training-session-details" id={detailsId}>
+          <td colSpan={3}>
+            <div className="training-session-detail-content">
+              <div className="training-session-exercises">
+                {session.notes && <p className="training-session-note">{session.notes}</p>}
+                {groupTrainingSessionSets(session).map((group) => (
+                  <section key={group.exerciseId}>
+                    <h3>{group.exerciseName}</h3>
+                    <ul className="training-session-set-list">
+                      {group.sets.map((set) => (
+                        <li key={set.id}>
+                          <strong>Satz {set.set_index}</strong>
+                          <span>{formatNumber(set.weight_kg)} kg</span>
+                          <span>{set.reps} Wdh.</span>
+                          {set.notes && <span className="training-session-note">{set.notes}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+              <button
+                aria-label={`Einheit ${planName} vom ${dateLabel} löschen`}
+                className="icon-button danger"
+                onClick={() => onDeleteSession(session.id)}
+                title="Einheit löschen"
+                type="button"
+              >
+                <Trash2 aria-hidden="true" size={16} />
+              </button>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function TrainingSessionTable({
   emptyLabel,
+  label,
   onDeleteSession,
   sessions,
 }: {
   emptyLabel: string;
+  label: string;
   onDeleteSession: (id: number) => void;
   sessions: TrainingSession[];
 }) {
+  if (sessions.length === 0) return <EmptyState label={emptyLabel} />;
+
   return (
-    <div className="training-session-list">
-      {sessions.length === 0 ? (
-        <EmptyState label={emptyLabel} />
-      ) : (
-        sessions.map((session) => {
-          const groups = groupTrainingSessionSets(session);
-          return (
-            <article className="training-session-item" key={session.id}>
-              <div className="training-session-meta">
-                <strong>{formatDate(getLocalDate(new Date(session.trained_at)))}</strong>
-                <span>
-                  {session.plan.name}
-                  <span className="training-session-total-count">
-                    {" "}
-                    - {session.sets.length} Saetze
-                  </span>
-                </span>
-              </div>
-              <div className="training-session-groups">
-                {groups.map((group) => (
-                  <div
-                    className="training-session-exercise-group"
-                    key={`${session.id}-${group.exerciseId}`}
-                  >
-                    <div className="training-session-exercise-head">
-                      <strong>{group.exerciseName}</strong>
-                      <span className="training-session-set-count">
-                        {group.sets.length} Saetze
-                      </span>
-                    </div>
-                    <div className="training-session-set-grid">
-                      {group.sets.map((set) => (
-                        <div className="training-session-set-card" key={set.id}>
-                          <strong>Satz {set.set_index}</strong>
-                          <span>{formatNumber(set.weight_kg)} kg</span>
-                          <span>{set.reps} Wdh.</span>
-                          {set.notes && <small>{set.notes}</small>}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <button
-                className="icon-button danger"
-                onClick={() => onDeleteSession(session.id)}
-                title="Einheit loeschen"
-                type="button"
-              >
-                <Trash2 size={16} />
-              </button>
-            </article>
-          );
-        })
-      )}
-    </div>
+    <table aria-label={label} className="training-session-table">
+      <thead>
+        <tr>
+          <th className="training-session-date" scope="col">Datum</th>
+          <th scope="col">Plan</th>
+          <th className="training-session-count" scope="col">Sätze</th>
+        </tr>
+      </thead>
+      <tbody>
+        {sessions.map((session) => (
+          <TrainingSessionRow key={session.id} onDeleteSession={onDeleteSession} session={session} />
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -5445,8 +5478,9 @@ function TrainingPlanningPanel({
 
         <div className="training-column training-planning-history">
           <Panel title="Weitere Einheiten">
-            <TrainingSessionList
+            <TrainingSessionTable
               emptyLabel="Keine weiteren Trainingseinheiten"
+              label="Weitere Einheiten"
               onDeleteSession={onDeleteSession}
               sessions={olderSessions}
             />
@@ -5802,8 +5836,9 @@ function TrainingPage({
               </button>
             )}
           >
-            <TrainingSessionList
+            <TrainingSessionTable
               emptyLabel="Noch keine Trainingseinheiten"
+              label="Trainingsverlauf"
               onDeleteSession={onDeleteSession}
               sessions={visibleSessions}
             />
