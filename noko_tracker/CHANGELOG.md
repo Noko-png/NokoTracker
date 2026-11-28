@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.43
+
+- Im Trainingsverlauf stellt **Einheiten vergleichen** ausgewählte Trainingseinheiten mit Übungen und Sätzen nebeneinander. Auf schmalen Bildschirmen lässt sich der Vergleich seitlich scrollen.
+
 ## 3.1.42
 
 - Der Trainingsverlauf zeigt Datum, Plan und Anzahl der Sätze in einer kompakten Tabelle. Übungen, Sätze und Notizen lassen sich je Einheit aufklappen.

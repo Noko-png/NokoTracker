@@ -288,6 +288,61 @@ try {
 
     await click(oldestToggle);
     await waitFor(`!document.querySelector('${historyDetails}')`);
+
+    const comparisonGrid = `${history} .training-comparison-grid`;
+    const comparisonCards = `${comparisonGrid} .training-comparison-session`;
+    const oldestCheckbox = `${oldestRow} input[type="checkbox"]`;
+    const newestCheckbox = `${history} tr:has(time[datetime="${dateAfter(2)}"]) input[type="checkbox"]`;
+    const mutationsBeforeComparison = mutations.length;
+    await clickText(history, "Einheiten vergleichen");
+    await click(newestCheckbox);
+    await click(oldestCheckbox);
+    await waitFor(`document.querySelectorAll('${comparisonCards}').length === 2`);
+    const cards = await evaluate(`Array.from(document.querySelectorAll('${comparisonCards}'), card => {
+      const { left, right, top, width } = card.getBoundingClientRect();
+      return { left, right, top, width, text: card.textContent };
+    }).sort((first, second) => first.left - second.left)`);
+    assert.ok(cards.every(card => card.width > 0) && cards[0].right <= cards[1].left + 1 &&
+      Math.abs(cards[0].top - cards[1].top) <= 1, `${width}px compared sessions must sit side by side`);
+    const recentCard = cards.find(card => card.text.includes(expectedDates[0]));
+    const olderCard = cards.find(card => card.text.includes(expectedDates.at(-1)));
+    assert.ok(recentCard?.text.includes(planB.exercises[0].name));
+    assert.match(recentCard.text, /8 Wdh\./);
+    assert.ok(olderCard?.text.includes(planA.exercises[0].name));
+    assert.match(olderCard.text, /67,5 kg.*11 Wdh\..*Erster Satz im Verlauf/);
+    const comparison = `document.querySelector('${comparisonGrid}')`;
+    const widths = await evaluate(`({ page: document.documentElement.scrollWidth,
+      viewport: window.innerWidth, panel: document.querySelector('${history}').clientWidth,
+      visible: ${comparison}.clientWidth, content: ${comparison}.scrollWidth,
+      rightEdge: ${comparison}.getBoundingClientRect().right })`);
+    assert.ok(widths.page <= width + 1 && widths.page <= widths.viewport && widths.rightEdge <= width + 1,
+      `${width}px layout must stay within the viewport (${JSON.stringify(widths)})`);
+    if (width >= 760) {
+      assert.equal(widths.content, widths.visible, "Both compared sessions must fit on the desktop");
+    }
+    if (widths.content > widths.visible) {
+      await evaluate(`${comparison}.scrollLeft = ${comparison}.scrollWidth`);
+      await waitFor(`${comparison}.scrollLeft > 0`);
+      await evaluate(`${comparison}.scrollLeft = 0`);
+    }
+    await screenshot(`frontend-screenshot-training-comparison-${width}.png`, comparisonGrid);
+    if (width >= 760) {
+      const thirdCheckbox = `${history} tr:has(time[datetime="${dateAfter(-3)}"]) input[type="checkbox"]`;
+      await click(thirdCheckbox);
+      await waitFor(`document.querySelectorAll('${comparisonCards}').length === 3`);
+      assert.equal(await evaluate(`new Set(Array.from(document.querySelectorAll('${comparisonCards}'), card =>
+        card.getBoundingClientRect().left)).size`), 3);
+      await click(thirdCheckbox);
+    }
+
+    await click(oldestCheckbox);
+    await waitFor(`!Array.from(document.querySelectorAll('${comparisonCards}')).some(card => card.textContent.includes(${JSON.stringify(expectedDates.at(-1))}))`);
+    assert.equal(await evaluate(`document.querySelector('${newestCheckbox}').checked`), true);
+    await clickText(history, "Vergleich beenden");
+    await waitFor(`!document.querySelector('${comparisonGrid}') && !document.querySelector('${newestCheckbox}')`);
+    assert.deepEqual(await evaluate(historyDates), expectedDates);
+    assert.equal(mutations.length, mutationsBeforeComparison);
+
     await click(oldestToggle);
     await waitFor(`!!document.querySelector('${historyDetails} [title="Einheit löschen"]')`);
     await evaluate(`(() => {
@@ -302,7 +357,7 @@ try {
     await waitFor(`${historyDates}.length === 5`);
     assert.deepEqual(await evaluate(historyDates), expectedDates.slice(0, 5));
     assert.deepEqual(browserErrors, []);
-    console.log(`PASS ${width}px: training rotation, calendar completion and the compact history table with expandable sessions`);
+    console.log(`PASS ${width}px: training rotation, calendar completion and the compact history table with expandable and comparable sessions (${widths.visible}/${widths.content}px visible/total)`);
     await send("Page.navigate", { url: "about:blank" });
   }
 } finally {

@@ -1184,8 +1184,18 @@ button {
   border-bottom: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
 }
 
+.training-history-panel {
+  min-width: 0;
+}
+
 .training-history-panel .panel-header {
   flex-wrap: wrap;
+}
+
+.training-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .training-page .panel h2 {
@@ -1427,6 +1437,54 @@ button {
   text-align: right;
 }
 
+.training-session-table .training-session-selection {
+  width: 2.25rem;
+  padding: 0 4px;
+  text-align: center;
+}
+
+.training-selection-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.training-session-selection label {
+  display: grid;
+  min-height: 38px;
+  place-items: center;
+  cursor: pointer;
+}
+
+.training-session-selection input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  vertical-align: middle;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.app-shell[data-theme="dark"] .training-session-selection input[type="checkbox"] {
+  color-scheme: dark;
+}
+
+.training-comparison-picker {
+  max-height: min(42dvh, 19rem);
+  overflow: auto;
+}
+
+.training-comparison-picker .training-session-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
 .training-session-row th {
   color: var(--text);
   font-size: inherit;
@@ -1530,6 +1588,61 @@ button {
 .training-session-set-list .training-session-note {
   flex: 1 1 11rem;
   min-width: 0;
+}
+
+.training-comparison {
+  min-width: 0;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.training-comparison-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(15rem, 1fr);
+  align-items: start;
+  gap: 10px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.training-comparison-session {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+}
+
+.training-comparison-header {
+  display: grid;
+  grid-template-areas:
+    "plan remove"
+    "date remove";
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.training-comparison-header > strong {
+  grid-area: plan;
+  color: var(--text-strong);
+}
+
+.training-comparison-header > time {
+  grid-area: date;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.training-comparison-header > button {
+  grid-area: remove;
+  align-self: start;
 }
 
 .training-history-matrix {
