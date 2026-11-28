@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.44
+
+- Der Trainingsvergleich bietet zusätzlich eine Tabellenansicht mit Trainingstagen in Spalten, Übungen und Sätzen in Zeilen sowie Volumenwerten und Balken je Übung.
+- **Beta** steht für Administratoren als eigener Menüpunkt direkt unter **Stammdaten verwalten**.
+
 ## 3.1.43
 
 - Im Trainingsverlauf stellt **Einheiten vergleichen** ausgewählte Trainingseinheiten mit Übungen und Sätzen nebeneinander. Auf schmalen Bildschirmen lässt sich der Vergleich seitlich scrollen.

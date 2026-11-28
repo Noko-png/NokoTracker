@@ -77,12 +77,10 @@ async function refresh() {
   await click('.health-test-intro button');
   await waitFor("!document.querySelector('.health-test [aria-busy=true]')");
 }
-async function openMasterDataMenu() {
+async function openMobileMenu() {
   if (await evaluate("Boolean(document.querySelector('.mobile-app-bar .mobile-menu-button')?.getClientRects().length)")) {
     await click('.mobile-app-bar .mobile-menu-button');
   }
-  await click('[title="Stammdaten verwalten"]');
-  await waitFor("Boolean(document.querySelector('.sidebar-master-options'))");
 }
 try {
   await send('Page.enable');
@@ -96,11 +94,23 @@ try {
     await send('Page.navigate', { url: frontend });
     await waitFor("document.body.innerText.includes('Kalendertest') && !document.querySelector('.loading-bar')");
     assert.equal(await evaluate("document.querySelector('[title=\"Test Health dashboard\"]')"), null);
-    await openMasterDataMenu();
-    await click('.sidebar-master-option[title="Beta"]');
+    await openMobileMenu();
+    assert.equal(await evaluate("document.querySelector('.sidebar-master-options')"), null);
+    assert.ok(await evaluate("document.querySelector('.sidebar-master-data + button[title=Beta]')?.getClientRects().length > 0"));
+    await click('[title="Stammdaten verwalten"]');
+    await waitFor("Boolean(document.querySelector('.sidebar-master-options'))");
+    assert.equal(await evaluate("document.querySelector('.sidebar-master-options [title=Beta]')"), null);
+    if (width >= 760) {
+      await click('[title="Sidebar einklappen"]');
+      await waitFor("document.querySelector('.app-shell')?.dataset.sidebar === 'collapsed'");
+      assert.ok(await evaluate("document.querySelector('button[title=Beta] svg')?.getClientRects().length > 0"));
+    } else {
+      await click('[title="Stammdaten verwalten"]');
+    }
+    await click('.sidebar-beta-nav[title="Beta"]');
     await waitFor("document.querySelector('.health-test-status')?.textContent.includes('Lokal besteht keine Verbindung')");
-    assert.ok(await evaluate("Boolean(document.querySelector('.sidebar-master-option.active[title=Beta]'))"));
-    assert.equal(await evaluate("document.querySelector('.topbar h1').textContent"), 'Stammdaten verwalten');
+    assert.ok(await evaluate("Boolean(document.querySelector('.sidebar-beta-nav.active[aria-current=page]'))"));
+    assert.equal(await evaluate("document.querySelector('.topbar h1').textContent"), 'Beta');
     assert.ok(await evaluate("Array.from(document.querySelectorAll('main h2')).some(heading => heading.textContent === 'Test Health dashboard')"));
     fixture = healthy;
     await refresh();
@@ -140,10 +150,10 @@ try {
   nonAdmin = true;
   await send('Page.navigate', { url: frontend });
   await waitFor("document.body.innerText.includes('Kalendertest') && !document.querySelector('.loading-bar')");
-  await openMasterDataMenu();
-  assert.equal(await evaluate("document.querySelector('.sidebar-master-option[title=Beta]')"), null);
+  await openMobileMenu();
+  assert.equal(await evaluate("document.querySelector('.sidebar button[title=Beta]')"), null);
   assert.equal(await evaluate("document.querySelector('.health-test')"), null);
-  console.log('PASS non-admin: the Beta tab and health test are unavailable');
+  console.log('PASS non-admin: the Beta menu item and health test are unavailable');
 } finally {
   await send('Fetch.disable');
   socket.close();

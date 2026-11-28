@@ -301,6 +301,11 @@ button {
   margin-top: 10px;
 }
 
+.sidebar-beta-nav {
+  align-self: start;
+  margin-top: 4px;
+}
+
 .sidebar-master-toggle,
 .sidebar-master-option {
   display: grid;
@@ -1643,6 +1648,145 @@ button {
 .training-comparison-header > button {
   grid-area: remove;
   align-self: start;
+}
+
+.training-comparison-view {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+.training-spreadsheet-scroll {
+  max-width: 100%;
+  max-height: min(65dvh, 38rem);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.training-spreadsheet {
+  min-width: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.training-spreadsheet th,
+.training-spreadsheet td {
+  padding: 4px 7px;
+  border-inline-start: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.training-spreadsheet th {
+  text-transform: none;
+}
+
+.training-spreadsheet thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.training-spreadsheet thead th {
+  background: var(--surface-soft);
+}
+
+.training-spreadsheet .training-sheet-label {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  min-width: 8rem;
+  max-width: 11rem;
+  border-inline-start: 0;
+  border-inline-end: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.training-spreadsheet thead .training-sheet-label {
+  background: var(--surface-soft);
+}
+
+.training-spreadsheet .training-sheet-start,
+.training-spreadsheet .training-sheet-session {
+  border-inline-start-color: var(--line);
+}
+
+.training-sheet-session-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
+}
+
+.training-sheet-session-heading strong {
+  color: var(--text-strong);
+  font-size: 0.875rem;
+}
+
+.training-sheet-session-heading time {
+  grid-column: 1;
+}
+
+.training-sheet-session-heading button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+.training-spreadsheet .training-sheet-number {
+  min-width: 3.3rem;
+  text-align: right;
+}
+
+.training-spreadsheet .training-sheet-exercise > * {
+  background: var(--blue-soft);
+  color: var(--text-strong);
+  font-weight: 800;
+}
+
+.training-sheet-note td {
+  max-width: 16rem;
+  color: var(--muted);
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.training-spreadsheet .training-sheet-total > * {
+  background: var(--surface-soft);
+  font-weight: 700;
+}
+
+.training-sheet-total-value {
+  display: grid;
+  grid-template-columns: minmax(2rem, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.training-sheet-volume-track {
+  grid-column: 1;
+  grid-row: 1;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--track);
+}
+
+.training-sheet-volume-track > span {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+}
+
+.training-sheet-total-value > span:first-child {
+  grid-column: 2;
+  grid-row: 1;
 }
 
 .training-history-matrix {

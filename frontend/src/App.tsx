@@ -20,6 +20,7 @@ import { RecipeImportDialog } from "./RecipeImportDialog";
 import { recipeImageUpdate } from "./recipeImagePath";
 import { TrainingSchedulePanel, TrainingOccurrenceActions, TrainingPauseHistory, isTrainingOccurrenceCompleted } from "./TrainingSchedulePanel";
 import { TrainingSeriesPlans } from "./TrainingSeriesPlans";
+import { TrainingSpreadsheetView } from "./TrainingSpreadsheetView";
 import {
   formatFractionalQuantity,
   normalizeFractionalQuantityValue,
@@ -44,6 +45,7 @@ import {
   Eye,
   EyeOff,
   Filter,
+  FlaskConical,
   Gauge,
   LayoutDashboard,
   Menu,
@@ -258,7 +260,8 @@ type Page =
   | "nutrition"
   | "training"
   | "shopping"
-  | "settings";
+  | "settings"
+  | "beta";
 
 type InventoryStatus = "ok" | "low" | "expiring" | "expired";
 
@@ -317,7 +320,7 @@ type InventoryForm = {
   carbs_per_100g: string;
 };
 
-type MasterDataTab = "foods" | "locations" | "units" | "groups" | "training" | "beta";
+type MasterDataTab = "foods" | "locations" | "units" | "groups" | "training";
 
 type RecipeSort = "name" | "tag" | "servings" | "calories" | "calories-desc";
 
@@ -550,7 +553,12 @@ const settingsNavigationItem = {
   icon: Settings,
 } as const;
 
-const pageNavigation = [...navigation, settingsNavigationItem] as const;
+const betaNavigationItem = {
+  id: "beta",
+  label: "Beta",
+} as const;
+
+const pageNavigation = [...navigation, settingsNavigationItem, betaNavigationItem] as const;
 
 const themeOptions: Array<{
   id: ThemeName;
@@ -591,7 +599,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.43";
+const appVersion = "3.1.44";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -1846,7 +1854,7 @@ export default function App() {
   const [ingressFocusResetTick, setIngressFocusResetTick] = useState(0);
   const [masterDataOpen, setMasterDataOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [selectedMasterDataTab, setSelectedMasterDataTab] =
+  const [activeMasterDataTab, setActiveMasterDataTab] =
     useState<MasterDataTab>("foods");
   const [dashboard, setDashboard] = useState<DashboardSummary | null>(null);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
@@ -2009,6 +2017,7 @@ export default function App() {
       access = await getSession();
       if (generation !== loadGeneration.current) return;
       setSession(access);
+      if (!access.is_admin) setActivePage((page) => page === "beta" ? "dashboard" : page);
     } catch (error) {
       if (generation !== loadGeneration.current) return;
       setSession(null);
@@ -4118,7 +4127,7 @@ export default function App() {
   }
 
   function selectMasterDataTab(tab: MasterDataTab) {
-    setSelectedMasterDataTab(tab);
+    setActiveMasterDataTab(tab);
     setMasterDataOpen(true);
     setActivePage("masterData");
     setMobileMenuOpen(false);
@@ -4145,11 +4154,7 @@ export default function App() {
     </main>;
   }
 
-  const activeMasterDataTab = selectedMasterDataTab === "beta" && !session.is_admin
-    ? "foods"
-    : selectedMasterDataTab;
-  const healthTestOpen = activePage === "masterData" && activeMasterDataTab === "beta";
-  const visibleMasterDataTabs = session.is_admin ? [...masterDataTabs, { id: "beta", label: "Beta" } as const] : masterDataTabs;
+  const healthTestOpen = activePage === betaNavigationItem.id && session.is_admin;
 
   return (
     <div
@@ -4259,7 +4264,7 @@ export default function App() {
           </button>
           {masterDataOpen && (
             <div className="sidebar-master-options">
-              {visibleMasterDataTabs.map((tab) => (
+              {masterDataTabs.map((tab) => (
                 <button
                   className={`sidebar-master-option ${
                     activePage === "masterData" && activeMasterDataTab === tab.id
@@ -4277,6 +4282,19 @@ export default function App() {
             </div>
           )}
         </div>
+        {session.is_admin && (
+          <button
+            aria-current={healthTestOpen ? "page" : undefined}
+            aria-label={betaNavigationItem.label}
+            className={`nav-item sidebar-beta-nav ${healthTestOpen ? "active" : ""}`}
+            onClick={() => navigateToPage(betaNavigationItem.id)}
+            title={betaNavigationItem.label}
+            type="button"
+          >
+            <FlaskConical aria-hidden="true" size={18} />
+            <span>{betaNavigationItem.label}</span>
+          </button>
+        )}
         <button
           aria-label={sidebarCollapsed ? "Sidebar ausklappen" : "Sidebar einklappen"}
           className="sidebar-collapse-button"
@@ -4478,14 +4496,7 @@ export default function App() {
 
         {activePage === "masterData" && (
           <section className="section master-data-main-section">
-            {activeMasterDataTab === "beta" ? (
-              <>
-                <div className="section-header">
-                  <h2>Test Health dashboard</h2>
-                </div>
-                <HealthTestPage key={session.ha_user_id ?? "local"} />
-              </>
-            ) : activeMasterDataTab === "training" ? (
+            {activeMasterDataTab === "training" ? (
               <TrainingPlanningPanel
                 editingPlanId={editingTrainingPlanId}
                 exerciseForm={trainingExerciseForm}
@@ -4544,6 +4555,15 @@ export default function App() {
                 storageLocations={storageLocations}
               />
             )}
+          </section>
+        )}
+
+        {healthTestOpen && (
+          <section className="section">
+            <div className="section-header">
+              <h2>Test Health dashboard</h2>
+            </div>
+            <HealthTestPage key={session.ha_user_id ?? "local"} />
           </section>
         )}
 
@@ -5209,6 +5229,7 @@ function TrainingHistoryPanel({ onDeleteSession, sessions }: {
 }) {
   const [showAllSessions, setShowAllSessions] = useState(false);
   const [comparisonIds, setComparisonIds] = useState<Set<number> | null>(null);
+  const [spreadsheetView, setSpreadsheetView] = useState(false);
   const recentSessionCount = 5;
   const visibleSessions = showAllSessions ? sessions : sessions.slice(0, recentSessionCount);
   const comparedSessions = comparisonIds ? sessions.filter((session) => comparisonIds.has(session.id)) : [];
@@ -5272,30 +5293,41 @@ function TrainingHistoryPanel({ onDeleteSession, sessions }: {
           {comparedSessions.length < 2 ? (
             <p role="status">Wähle mindestens zwei Einheiten aus.</p>
           ) : (
-            <div aria-label="Ausgewählte Einheiten" className="training-comparison-grid" role="region" tabIndex={0}>
-              {comparedSessions.map((session) => {
-                const date = getLocalDate(new Date(session.trained_at));
-                const dateLabel = formatDate(date);
-                return (
-                  <section className="training-comparison-session" key={session.id}>
-                    <header className="training-comparison-header">
-                      <strong>{session.plan.name}</strong>
-                      <time dateTime={date}>{dateLabel}</time>
-                      <button
-                        aria-label={`${session.plan.name} vom ${dateLabel} aus Vergleich entfernen`}
-                        className="icon-button compact"
-                        onClick={() => toggleComparedSession(session.id)}
-                        title="Aus Vergleich entfernen"
-                        type="button"
-                      >
-                        <X aria-hidden="true" size={16} />
-                      </button>
-                    </header>
-                    <TrainingSessionExercises session={session} />
-                  </section>
-                );
-              })}
-            </div>
+            <>
+              <div className="training-comparison-view">
+                <button className="button secondary" onClick={() => setSpreadsheetView((current) => !current)} type="button">
+                  {spreadsheetView ? "Kartenansicht" : "Tabellenansicht"}
+                </button>
+              </div>
+              {spreadsheetView ? (
+                <TrainingSpreadsheetView sessions={comparedSessions} onRemoveSession={toggleComparedSession} />
+              ) : (
+                <div aria-label="Ausgewählte Einheiten" className="training-comparison-grid" role="region" tabIndex={0}>
+                  {comparedSessions.map((session) => {
+                    const date = getLocalDate(new Date(session.trained_at));
+                    const dateLabel = formatDate(date);
+                    return (
+                      <section className="training-comparison-session" key={session.id}>
+                        <header className="training-comparison-header">
+                          <strong>{session.plan.name}</strong>
+                          <time dateTime={date}>{dateLabel}</time>
+                          <button
+                            aria-label={`${session.plan.name} vom ${dateLabel} aus Vergleich entfernen`}
+                            className="icon-button compact"
+                            onClick={() => toggleComparedSession(session.id)}
+                            title="Aus Vergleich entfernen"
+                            type="button"
+                          >
+                            <X aria-hidden="true" size={16} />
+                          </button>
+                        </header>
+                        <TrainingSessionExercises session={session} />
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </section>
       )}
