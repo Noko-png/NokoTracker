@@ -83,6 +83,10 @@ try {
     await waitFor("document.body.innerText.includes('Kalendertest')");
     await click('[title="Kalender"]');
     await click('.calendar-ics-transfer summary');
+    await click(".calendar-ics-timezone-options button:last-child");
+    assert.equal(await evaluate("document.querySelector('.calendar-ics-timezone input').value"), "UTC");
+    await click(".calendar-ics-timezone-options button:first-child");
+    assert.equal(await evaluate("document.querySelector('.calendar-ics-timezone input').value"), "Europe/Berlin");
     await file("kein Kalender");
     await submit();
     await waitFor("Boolean(document.querySelector('.calendar-ics-transfer [role=alert]'))");

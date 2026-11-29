@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.52
+
+- Die Suchvorschläge in Bestand, Rezepten, Einkaufsliste und Kalorientracker bleiben beim Öffnen der Handytastatur im sichtbaren Bereich.
+- Häufige Kalender-Zeitzonen können direkt unter dem Eingabefeld ausgewählt werden.
+
 ## 3.1.51
 
 - Erledigte To-dos zeigen ihre Aktionen auf schmalen Bildschirmen in derselben Zeile.

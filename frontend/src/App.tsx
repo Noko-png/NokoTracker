@@ -2,6 +2,7 @@ import { addFoodBarcode, foodBarcodes, foodMatchesSearch, normalizeBarcodes } fr
 import { ApiResponseError } from "./api/response";
 import { DatabaseImportForm } from "./DatabaseImportForm";
 import { DatabaseReset } from "./DatabaseReset";
+import { FoodSearchField, formatFoodSuggestionLabel } from "./FoodSearchField";
 import { foodInventoryUnitNames } from "./foodInventory";
 import { InventoryUnderflowDialog } from "./InventoryUnderflowDialog";
 import { PreparedMealPlanDialog } from "./PreparedMealPlanDialog";
@@ -18,6 +19,7 @@ import { RecipeActionsMenu } from "./RecipeActionsMenu";
 import { RecipeImage, RecipeImageField } from "./RecipeImage";
 import { RecipeImportDialog } from "./RecipeImportDialog";
 import { recipeImageUpdate } from "./recipeImagePath";
+import { watchSearchViewport } from "./searchViewport";
 import { TrainingSchedulePanel, TrainingOccurrenceActions, TrainingPauseHistory, isTrainingOccurrenceCompleted } from "./TrainingSchedulePanel";
 import { TrainingSeriesPlans } from "./TrainingSeriesPlans";
 import { TrainingSpreadsheetView } from "./TrainingSpreadsheetView";
@@ -599,7 +601,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.51";
+const appVersion = "3.1.52";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -2097,6 +2099,8 @@ export default function App() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(watchSearchViewport, []);
 
   useEffect(() => {
     let lastResetAt = 0;
@@ -7975,9 +7979,6 @@ function InventoryPage({
     lowStockFoodIds: new Set(inventoryWarnings.low_stock.map((stock) => stock.food_id)),
     productUnits,
   };
-  const foodOptions = foods
-    .slice()
-    .sort((first, second) => first.name.localeCompare(second.name, "de"));
   const selectedInventoryFood =
     foods.find((food) => String(food.id) === form.food_id) ?? null;
   const selectedInventoryFoodUnit = selectedInventoryFood
@@ -7997,24 +7998,7 @@ function InventoryPage({
     && !foodInventoryUnits.some((unit) => normalizedUnitName(unit) === normalizedUnitName(form.unit));
   const inventoryNutrition = selectedInventoryFood ?? originalInventoryItem;
 
-  function selectInventoryFood(foodId: string, foodQuery?: string) {
-    const food = foods.find((item) => String(item.id) === foodId);
-    if (!food) {
-      onFormChange({
-        ...createInitialInventoryForm(),
-        expected_updated_at: form.expected_updated_at,
-        food_query: "",
-        quantity: form.quantity,
-        minimum_quantity: form.minimum_quantity,
-        purchase_date: form.purchase_date,
-        price: form.price,
-        barcode: form.barcode,
-        image_path: form.image_path,
-        notes: form.notes,
-      });
-      return;
-    }
-
+  function selectInventoryFood(food: Food) {
     const nextForm = createInventoryFormFromFood(
       food,
       productGroups,
@@ -8026,7 +8010,7 @@ function InventoryPage({
     onFormChange({
       ...nextForm,
       expected_updated_at: form.expected_updated_at,
-      food_query: foodQuery ?? formatFoodSuggestionLabel(food),
+      food_query: formatFoodSuggestionLabel(food),
       quantity: form.quantity || nextForm.quantity,
       minimum_quantity: preserveExistingDetails
         ? form.minimum_quantity || nextForm.minimum_quantity
@@ -8045,14 +8029,9 @@ function InventoryPage({
   }
 
   function searchInventoryFood(query: string) {
-    const normalizedQuery = query.trim().toLowerCase();
-    const selectedFood = foods.find((food) => {
-      const label = formatFoodSuggestionLabel(food).toLowerCase();
-      return label === normalizedQuery || food.name.toLowerCase() === normalizedQuery || foodBarcodes(food).includes(normalizedQuery);
-    });
-
+    const selectedFood = findFoodBySuggestion(foods, query);
     if (selectedFood) {
-      selectInventoryFood(String(selectedFood.id), formatFoodSuggestionLabel(selectedFood));
+      selectInventoryFood(selectedFood);
       return;
     }
 
@@ -8873,7 +8852,7 @@ function InventoryPage({
 
       {inventoryEditorOpen && (
         <ModalBackdrop onClose={onCancelEdit}>
-          <section className="modal-panel inventory-edit-modal">
+          <section className="modal-panel inventory-edit-modal" data-search-scroll>
             <Panel
               title={
                 inventoryEditorIsCreate
@@ -8888,21 +8867,14 @@ function InventoryPage({
                 <span>{inventoryError}</span>
               </div>
             )}
-            <label>
-              <span>Lebensmittel</span>
-              <input
-                list="inventory-food-options"
-                onChange={(event) => searchInventoryFood(event.target.value)}
-                placeholder="Lebensmittel suchen"
-                required
-                value={form.food_query}
-              />
-              <datalist id="inventory-food-options">
-                {foodOptions.map((food) => (
-                  <option key={food.id} value={formatFoodSuggestionLabel(food)} />
-                ))}
-              </datalist>
-            </label>
+            <FoodSearchField
+              foods={foods}
+              onChange={searchInventoryFood}
+              onSelect={selectInventoryFood}
+              required
+              selectedFoodId={form.food_id}
+              value={form.food_query}
+            />
             {selectedInventoryFood && (
               <>
                 <div className="shopping-inventory-summary">
@@ -10828,30 +10800,13 @@ function MasterDataRow({
   );
 }
 
-function formatFoodSuggestionLabel(food: Food) {
-  return [food.name, food.brand, food.storage_location]
-    .filter((value): value is string => Boolean(value?.trim()))
-    .join(" | ");
-}
-
-function updateIngredientFoodSearch(
-  foods: Food[],
-  form: RecipeIngredientForm,
-  query: string,
-  productUnits: ProductUnit[] = [],
-) {
+function findFoodBySuggestion(foods: Food[], query: string) {
   const normalizedQuery = query.trim().toLowerCase();
-  const selectedFood = foods.find((food) => {
+  if (!normalizedQuery) return null;
+  return foods.find((food) => {
     const label = formatFoodSuggestionLabel(food).toLowerCase();
     return label === normalizedQuery || food.name.toLowerCase() === normalizedQuery || foodBarcodes(food).includes(normalizedQuery);
-  });
-
-  return {
-    ...form,
-    food_id: selectedFood ? String(selectedFood.id) : "",
-    food_query: query,
-    unit: selectedFood ? foodInventoryUnitNames(selectedFood, productUnits)[0] ?? "" : "",
-  };
+  }) ?? null;
 }
 
 function findFoodByIngredientForm(foods: Food[], form: RecipeIngredientForm) {
@@ -10863,17 +10818,7 @@ function findFoodByIngredientForm(foods: Food[], form: RecipeIngredientForm) {
     }
   }
 
-  const normalizedQuery = form.food_query.trim().toLowerCase();
-  if (!normalizedQuery) {
-    return null;
-  }
-
-  return (
-    foods.find((food) => {
-      const label = formatFoodSuggestionLabel(food).toLowerCase();
-      return label === normalizedQuery || food.name.toLowerCase() === normalizedQuery || foodBarcodes(food).includes(normalizedQuery);
-    }) ?? null
-  );
+  return findFoodBySuggestion(foods, form.food_query);
 }
 
 type RecipeIngredientPreview = {
@@ -11420,6 +11365,26 @@ function RecipesPage({
     }
   }
 
+  function updateIngredientFoodSearch(query: string, food = findFoodBySuggestion(foods, query)) {
+    onIngredientFormChange(ingredientFormKey, {
+      ...ingredientForm,
+      food_id: food ? String(food.id) : "",
+      food_query: query,
+      unit: food ? foodInventoryUnitNames(food, productUnits)[0] ?? "" : "",
+    });
+  }
+
+  const ingredientFoodSearch = (
+    <FoodSearchField
+      foods={foods}
+      onChange={updateIngredientFoodSearch}
+      onSelect={(food) => updateIngredientFoodSearch(formatFoodSuggestionLabel(food), food)}
+      required
+      selectedFoodId={ingredientForm.food_id}
+      value={ingredientForm.food_query}
+    />
+  );
+
   function openPreparingRecipe(recipeId: number) {
     setPreparingRecipeId(recipeId);
     setPlannedServingCount(0);
@@ -11634,34 +11599,7 @@ function RecipesPage({
                         onIngredientSubmit(draftRecipeIngredientKey, event)
                       }
                     >
-                      <label>
-                        <span>Lebensmittel</span>
-                        <input
-                          list="recipe-builder-food-options-draft"
-                          onChange={(event) =>
-                            onIngredientFormChange(
-                              draftRecipeIngredientKey,
-                              updateIngredientFoodSearch(
-                                foods,
-                                ingredientForm,
-                                event.target.value,
-                                productUnits,
-                              ),
-                            )
-                          }
-                          placeholder="Lebensmittel suchen"
-                          required
-                          value={ingredientForm.food_query}
-                        />
-                        <datalist id="recipe-builder-food-options-draft">
-                          {foods.map((food) => (
-                            <option
-                              key={food.id}
-                              value={formatFoodSuggestionLabel(food)}
-                            />
-                          ))}
-                        </datalist>
-                      </label>
+                      {ingredientFoodSearch}
                       <label>
                         <span>Menge</span>
                         <input
@@ -11775,36 +11713,7 @@ function RecipesPage({
                       className="recipe-builder-add-ingredient"
                       onSubmit={(event) => onIngredientSubmit(editingRecipeId, event)}
                     >
-                      <label>
-                        <span>Lebensmittel</span>
-                        <input
-                          list={`recipe-builder-food-options-${editingRecipeId}`}
-                          onChange={(event) =>
-                            onIngredientFormChange(
-                              editingRecipeId,
-                              updateIngredientFoodSearch(
-                                foods,
-                                ingredientForm,
-                                event.target.value,
-                                productUnits,
-                              ),
-                            )
-                          }
-                          placeholder="Lebensmittel suchen"
-                          required
-                          value={ingredientForm.food_query}
-                        />
-                        <datalist
-                          id={`recipe-builder-food-options-${editingRecipeId}`}
-                        >
-                          {foods.map((food) => (
-                            <option
-                              key={food.id}
-                              value={formatFoodSuggestionLabel(food)}
-                            />
-                          ))}
-                        </datalist>
-                      </label>
+                      {ingredientFoodSearch}
                       <label>
                         <span>Menge</span>
                         <input
@@ -13385,7 +13294,7 @@ function NutritionPage({
           className="nutrition-sheet-backdrop"
           onClose={closeAddSheet}
         >
-          <section className="nutrition-add-sheet">
+          <section className="nutrition-add-sheet" data-search-scroll>
             <div className="nutrition-sheet-grip" />
             <div className="nutrition-sheet-top">
               <button
@@ -13560,11 +13469,14 @@ function NutritionPage({
                     </button>
                   </div>
                 ) : (
-                  <>
+                  <div className="nutrition-search-region" data-search-region>
                     <label className="nutrition-sheet-search">
                       <Search size={22} />
                       <input
+                        aria-label={form.kind === "food" ? "Lebensmittel suchen" : "Gericht suchen"}
+                        autoComplete="off"
                         autoFocus
+                        inputMode="search"
                         onChange={(event) => setNutritionSearch(event.target.value)}
                         placeholder={
                           form.kind === "food"
@@ -13574,7 +13486,7 @@ function NutritionPage({
                         value={nutritionSearch}
                       />
                     </label>
-                    <div className="nutrition-pick-list">
+                    <div className="nutrition-pick-list" data-search-results>
                       {form.kind === "food"
                         ? filteredFoods.map((food) => {
                             const productUnit = productUnitNameForFood(
@@ -13633,7 +13545,7 @@ function NutritionPage({
                         <EmptyState label="Keine Treffer gefunden" />
                       )}
                     </div>
-                  </>
+                  </div>
                 )}
               </>
             ) : (
@@ -13896,34 +13808,12 @@ function ShoppingPage({
   const [inventoryImportResult, setInventoryImportResult] =
     useState<ShoppingListInventoryImportResult | null>(null);
   const [foodSearchQuery, setFoodSearchQuery] = useState("");
-  const [foodSearchOpen, setFoodSearchOpen] = useState(false);
-  const foodOptions = foods
-    .slice()
-    .sort((first, second) => first.name.localeCompare(second.name, "de"));
   const selectedFood =
     foods.find((food) => String(food.id) === form.food_id) ?? null;
   const selectedFoodUnit = selectedFood
     ? productUnitNameForFood(selectedFood, productUnits)
     : "";
-  const normalizedFoodSearch = foodSearchQuery.trim().toLowerCase();
-  const filteredFoodOptions = foodOptions
-    .filter((food) =>
-      foodMatchesSearch(food, normalizedFoodSearch),
-    )
-    .slice(0, 10);
   const checkedCount = items.filter((item) => item.is_checked).length;
-
-  useEffect(() => {
-    if (form.source !== "food") {
-      setFoodSearchQuery("");
-      setFoodSearchOpen(false);
-      return;
-    }
-
-    if (selectedFood) {
-      setFoodSearchQuery(formatFoodSuggestionLabel(selectedFood));
-    }
-  }, [form.source, selectedFood]);
 
   async function importToInventory(
     unknownItemAction: ShoppingListInventoryUnknownAction = "ask",
@@ -13937,14 +13827,12 @@ function ShoppingPage({
     }
   }
 
-  function selectFood(foodId: string) {
-    const food = foods.find((item) => String(item.id) === foodId);
-    const unit = food ? productUnitNameForFood(food, productUnits) : form.unit;
-    setFoodSearchQuery(food ? formatFoodSuggestionLabel(food) : "");
-    setFoodSearchOpen(false);
+  function selectFood(food: Food) {
+    const unit = productUnitNameForFood(food, productUnits);
+    setFoodSearchQuery("");
     onFormChange({
       ...form,
-      food_id: foodId,
+      food_id: String(food.id),
       quantity: form.quantity || "1",
       unit: unit || "pcs",
     });
@@ -13952,7 +13840,6 @@ function ShoppingPage({
 
   function updateFoodSearch(query: string) {
     setFoodSearchQuery(query);
-    setFoodSearchOpen(true);
     if (form.food_id !== "") {
       onFormChange({
         ...form,
@@ -13962,17 +13849,8 @@ function ShoppingPage({
     }
   }
 
-  function clearFoodSearch() {
-    setFoodSearchQuery("");
-    setFoodSearchOpen(true);
-    onFormChange({
-      ...form,
-      food_id: "",
-      unit: "",
-    });
-  }
-
   function selectSource(source: ShoppingForm["source"]) {
+    setFoodSearchQuery("");
     onFormChange({
       ...initialShoppingForm,
       source,
@@ -14129,87 +14007,13 @@ function ShoppingPage({
 
           {form.source === "food" && (
             <>
-              <label className="shopping-food-combobox">
-                <span>Lebensmittel</span>
-                <div
-                  className="shopping-food-search"
-                  onBlur={(event) => {
-                    const nextTarget = event.relatedTarget as Node | null;
-                    if (!nextTarget || !event.currentTarget.contains(nextTarget)) {
-                      setFoodSearchOpen(false);
-                    }
-                  }}
-                >
-                  <div className="shopping-food-search-input">
-                    <Search size={18} />
-                    <input
-                      aria-controls="shopping-food-search-results"
-                      aria-autocomplete="list"
-                      aria-expanded={foodSearchOpen}
-                      aria-haspopup="listbox"
-                      autoComplete="off"
-                      onChange={(event) => updateFoodSearch(event.target.value)}
-                      onFocus={() => setFoodSearchOpen(true)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Escape") {
-                          setFoodSearchOpen(false);
-                          return;
-                        }
-                        if (event.key === "Enter" && filteredFoodOptions.length > 0) {
-                          event.preventDefault();
-                          selectFood(String(filteredFoodOptions[0].id));
-                        }
-                      }}
-                      placeholder="Lebensmittel suchen"
-                      role="combobox"
-                      type="search"
-                      value={foodSearchQuery}
-                    />
-                    {foodSearchQuery && (
-                      <button
-                        aria-label="Suche leeren"
-                        onClick={clearFoodSearch}
-                        type="button"
-                      >
-                        <X size={16} />
-                      </button>
-                    )}
-                  </div>
-                  {foodSearchOpen && (
-                    <div
-                      className="shopping-food-search-results"
-                      id="shopping-food-search-results"
-                      role="listbox"
-                    >
-                      {filteredFoodOptions.length === 0 ? (
-                        <div className="shopping-food-search-empty">
-                          Kein Lebensmittel gefunden
-                        </div>
-                      ) : (
-                        filteredFoodOptions.map((food) => (
-                          <button
-                            aria-selected={String(food.id) === form.food_id}
-                            key={food.id}
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => selectFood(String(food.id))}
-                            role="option"
-                            type="button"
-                          >
-                            <strong>{food.name}</strong>
-                            <span>
-                              {[food.brand, food.storage_location]
-                                .filter((value): value is string =>
-                                  Boolean(value?.trim()),
-                                )
-                                .join(" | ") || "Ohne Zusatzinfos"}
-                            </span>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-              </label>
+              <FoodSearchField
+                foods={foods}
+                onChange={updateFoodSearch}
+                onSelect={selectFood}
+                selectedFoodId={form.food_id}
+                value={selectedFood ? formatFoodSuggestionLabel(selectedFood) : foodSearchQuery}
+              />
               {selectedFood && (
                 <div className="shopping-inventory-summary">
                   <span>Umrechnung</span>

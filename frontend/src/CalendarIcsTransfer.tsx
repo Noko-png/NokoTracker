@@ -77,9 +77,16 @@ export function CalendarIcsTransfer({ groups, sources, onDeleteSource, userId, t
         <option value="">Keine Gruppe</option>
         {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
       </select></label>
-      <label><span>Kalender-Zeitzone</span><input value={zoneDraft} disabled={busy} required list="calendar-ics-timezones"
-        onChange={event => setZoneDraft(event.target.value)} /></label>
-      <datalist id="calendar-ics-timezones"><option value="Europe/Berlin" /><option value="UTC" /></datalist>
+      <div className="calendar-ics-timezone" data-search-region>
+        <label><span>Kalender-Zeitzone</span><input value={zoneDraft} disabled={busy} required
+          autoComplete="off" onChange={event => setZoneDraft(event.target.value)} /></label>
+        <div className="calendar-ics-timezone-options" data-search-results>
+          {["Europe/Berlin", "UTC"].map(zone => (
+            <button key={zone} className="button secondary" disabled={busy} type="button"
+              onClick={() => setZoneDraft(zone)}>{zone}</button>
+          ))}
+        </div>
+      </div>
       <p className="full-width">Termine und Serien bleiben mit ihren ICS-Regeln erhalten. Änderungen werden durch erneuten Import derselben UID übernommen. Unveränderte Termine werden übersprungen. Die Zeitzone gilt für die Anzeige und Termine ohne eigene Zeitzone.</p>
       <button className="button primary" disabled={busy || !file} type="submit">{busy ? "Wird verarbeitet…" : "ICS importieren"}</button>
       <button className="button secondary" disabled={busy} onClick={() => void download()} type="button">Zeitraum als .ics exportieren</button>

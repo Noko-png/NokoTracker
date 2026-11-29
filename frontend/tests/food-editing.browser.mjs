@@ -98,6 +98,84 @@ async function clickButton(scope, text) {
   await waitFor(`Boolean(${expression})`);
   await evaluate(`${expression}.click()`);
 }
+async function withVirtualKeyboard(test) {
+  // A phone keyboard reduces the visual viewport while the layout viewport can stay unchanged.
+  const keyboardTop = 300;
+  const layoutHeight = await evaluate("document.documentElement.clientHeight");
+  assert.ok(layoutHeight > keyboardTop);
+  await evaluate(`Object.defineProperty(window.visualViewport, "height", { configurable: true, value: ${keyboardTop} });
+    window.visualViewport.dispatchEvent(new Event("resize"))`);
+  try {
+    await test(keyboardTop);
+    assert.equal(await evaluate("document.documentElement.clientHeight"), layoutHeight);
+  } finally {
+    await evaluate(`delete window.visualViewport.height;
+      window.visualViewport.dispatchEvent(new Event("resize"))`);
+  }
+}
+async function chooseSuggestionWithKeyboard(scope, query, name, optionSelector = '[role="option"]') {
+  const input = `document.querySelector(${JSON.stringify(`${scope} [data-search-region] input`)})`;
+  const option = `Array.from(document.querySelectorAll(${JSON.stringify(`${scope} ${optionSelector}`)}))
+    .find(element => element.querySelector('strong')?.textContent === ${JSON.stringify(name)})`;
+  await waitFor(`Boolean(${input})`);
+  await evaluate(`${input}.focus({ preventScroll: true })`);
+  await setInputValue(input, query);
+  await waitFor(`Boolean(${option})`);
+
+  await withVirtualKeyboard(async (keyboardTop) => {
+    await waitFor(`(() => {
+      const suggestion = ${option};
+      if (!suggestion) return false;
+      const field = ${input}.getBoundingClientRect();
+      const result = suggestion.getBoundingClientRect();
+      return field.top >= 0 && field.bottom <= ${keyboardTop}
+        && result.top >= 0 && result.bottom <= ${keyboardTop}
+        && suggestion.contains(document.elementFromPoint(result.left + result.width / 2, result.top + result.height / 2));
+    })()`);
+    const { x, y } = await evaluate(`(() => {
+      const rect = (${option}).getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await waitFor(`!(${option})`);
+  });
+}
+async function assertIngressKeyboardViewport() {
+  const frame = "document.querySelector('#ingress-test-frame')";
+  const inside = (selector) => `${frame}.contentDocument?.querySelector(${JSON.stringify(selector)})`;
+  const tracker = inside('[title="Kalorientracker"]');
+  const add = inside(".nutrition-hour-add");
+  const result = inside(".nutrition-pick-item");
+  await evaluate(`(() => {
+    const iframe = document.createElement("iframe");
+    iframe.id = "ingress-test-frame";
+    iframe.src = ${JSON.stringify(frontend)};
+    iframe.style.cssText = "position:fixed;inset:44px 0 0;width:100%;height:calc(100% - 44px);padding-top:8px;border:0;z-index:100";
+    document.body.append(iframe);
+  })()`);
+  try {
+    await waitFor(`Boolean(${tracker}) && !${inside(".loading-bar")}`);
+    await evaluate(`${tracker}.click()`);
+    await waitFor(`Boolean(${add})`);
+    await evaluate(`${add}.click()`);
+    await waitFor(`Boolean(${result})`);
+    const frameViewportHeight = await evaluate(`${frame}.contentWindow.visualViewport.height`);
+    await withVirtualKeyboard(async (keyboardTop) => {
+      const availableHeight = keyboardTop - 44 - 8;
+      await waitFor(`(() => {
+        const root = ${frame}.contentDocument.documentElement;
+        const field = ${inside(".nutrition-sheet-search input")}.getBoundingClientRect();
+        const option = ${result}.getBoundingClientRect();
+        return root.style.getPropertyValue("--search-viewport-height") === "${availableHeight}px"
+          && field.top >= 0 && option.top >= 0 && option.bottom <= ${availableHeight};
+      })()`);
+      assert.equal(await evaluate(`${frame}.contentWindow.visualViewport.height`), frameViewportHeight);
+    });
+  } finally {
+    await evaluate(`${frame}.remove()`);
+  }
+}
 async function wheel(x, y, deltaY) {
   await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
   await send("Runtime.evaluate", {
@@ -262,6 +340,10 @@ try {
     assert.equal(await evaluate(`Array.from(document.querySelectorAll('${stockForm} button')).some(button => button.textContent.trim() === 'Einheit')`), false);
     assert.equal(await evaluate(`Array.from(document.querySelectorAll('${stockForm} .shopping-inventory-summary span'))
       .find(label => label.textContent === 'Kalorien / 100 g').nextElementSibling.textContent`), '—');
+    if (width < 760) {
+      await chooseSuggestionWithKeyboard(stockForm, "A Test", food.name);
+      await waitFor(`(${field(stockForm, 'Einheit')}).value === 'g'`);
+    }
     await fill(stockForm, 'Lebensmittel', food.name);
     await waitFor(`(${field(stockForm, 'Einheit')}).value === 'g'`);
     assert.equal(await evaluate(`(${field(stockForm, 'Einheit')}).disabled`), false);
@@ -365,8 +447,10 @@ try {
       const additions = firstUnit === 'g' ? [['g', '1000'], ['kg', '1']] : [['kg', '1'], ['g', '1000']];
       for (const [selectedUnit, quantity] of additions) {
         await clickButton('.inventory-overview-header', 'Bestand hinzufügen');
-        await waitFor(`Array.from(document.querySelectorAll('#inventory-food-options option')).some(option => option.value.includes(${JSON.stringify(mergeFood.name)}))`);
-        await fill(stockForm, 'Lebensmittel', mergeFood.name);
+        await fill(stockForm, 'Lebensmittel', mergeFood.name.replace(' zuerst', ''));
+        const matchingOption = `Array.from(document.querySelectorAll('${stockForm} [role=option]')).find(option => option.querySelector('strong').textContent === ${JSON.stringify(mergeFood.name)})`;
+        await waitFor(`Boolean(${matchingOption})`);
+        await evaluate(`${matchingOption}.click()`);
         await waitFor(`(${field(stockForm, 'Einheit')}).value === 'kg'`);
         await assertStockFoodRestrictions(['kg', 'g']);
         await fill(stockForm, 'Einheit', selectedUnit);
@@ -544,6 +628,10 @@ try {
     await click('[title="Einkaufsliste"]');
     await waitFor(`${shoppingNames}.length === 4`);
     assert.deepEqual(await evaluate(shoppingNames), [food.name, apple.name, minimumFood.name, shoppingFood.name]);
+    if (width < 760) {
+      await chooseSuggestionWithKeyboard(".shopping-add-form", "A Test", food.name);
+      assert.match(await readField(".shopping-add-form", "Lebensmittel"), /A Testlebensmittel/);
+    }
     console.log(`PASS ${width}px shopping order: group priority can be set and updated, existing items follow the new order`);
 
     const openTextItem = await request('/shopping-list', 'POST', { name: 'Offener Freitext für später' });
@@ -635,6 +723,10 @@ try {
     const ingredientUnit = field(ingredientForm, 'Einheit');
     const ingredientUnits = `Array.from((${ingredientUnit}).options, option => option.value).filter(Boolean)`;
     assert.equal(await evaluate(`(${ingredientUnit}).disabled`), true);
+    if (width < 760) {
+      await chooseSuggestionWithKeyboard(ingredientForm, cannedFood.name.slice(0, -1), cannedFood.name);
+      assert.deepEqual(await evaluate(ingredientUnits), ['Dose', 'g', 'Portion']);
+    }
     await fill(ingredientForm, 'Lebensmittel', cannedFood.name);
     assert.deepEqual(await evaluate(ingredientUnits), ['Dose', 'g', 'Portion']);
     await fill(ingredientForm, 'Einheit', 'Portion');
@@ -819,6 +911,14 @@ try {
     await click('[title="Kalorientracker"]');
     await assertNutritionSheetScroll();
     console.log(`PASS ${width}px tracker add sheet: background stays in place, menu scrolls internally and chevron restores page scrolling`);
+    if (width < 760) {
+      await click(".nutrition-hour-add");
+      await chooseSuggestionWithKeyboard(".nutrition-add-sheet", "Scrolltest 8", "Scrolltest 8", ".nutrition-pick-item");
+      await waitFor("document.querySelector('.nutrition-detail-panel') !== null");
+      console.log("PASS mobile search: keyboard leaves stock, shopping, recipe, and nutrition suggestions visible and clickable");
+      await assertIngressKeyboardViewport();
+      console.log("PASS mobile Ingress frame: suggestions use the parent window's visual viewport");
+    }
   }
 } finally {
   await send("Page.navigate", { url: "about:blank" });
