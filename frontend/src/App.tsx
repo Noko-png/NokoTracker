@@ -599,7 +599,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.48";
+const appVersion = "3.1.49";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -1380,13 +1380,16 @@ function readStoredTrainingSessionDraft(key: string) {
 
 function formatServingConversion(
   productUnit: string,
-  item: Pick<InventoryItem | Food, "serving_size" | "serving_unit"> & {
+  item: Pick<InventoryItem | Food, "serving_size" | "serving_unit" | "brand" | "category"> & {
     conversions?: Array<Pick<Food["conversions"][number], "quantity" | "unit">>;
   },
 ) {
-  const mainConversion = `${formatFractionalQuantity(item.serving_size)} ${
-    item.serving_unit
-  }`;
+  const preparedGramConversion = item.brand === "Zubereitet" && item.category === "Gericht"
+    && normalizedUnitName(productUnit) === "portion" && normalizedUnitName(item.serving_unit) === "g";
+  const mainQuantity = preparedGramConversion
+    ? formatNumber(item.serving_size, 0)
+    : formatFractionalQuantity(item.serving_size);
+  const mainConversion = `${mainQuantity} ${item.serving_unit}`;
   const extraConversions = (item.conversions ?? [])
     .filter((conversion) => conversion.quantity > 0 && conversion.unit.trim())
     .map(

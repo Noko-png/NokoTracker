@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.49
+
+- Das angezeigte Gewicht pro Portion zubereiteter Gerichte wird auf ganze Gramm gerundet.
+
 ## 3.1.48
 
 - Bei zubereiteten Gerichten wird das Gewicht pro Portion in Gramm angegeben. Bestehende Bestandspositionen werden beim Start korrigiert.
