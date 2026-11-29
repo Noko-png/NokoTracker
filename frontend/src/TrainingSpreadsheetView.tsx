@@ -1,4 +1,3 @@
-import { X } from "lucide-react";
 import { Fragment, useMemo } from "react";
 import type { TrainingSession } from "./api/client";
 import { getLocalDate } from "./calendar";
@@ -7,15 +6,14 @@ import { buildTrainingSpreadsheet } from "./trainingSpreadsheet";
 const dateFormat = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium" });
 const numberFormat = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
 
-export function TrainingSpreadsheetView({ sessions, onRemoveSession }: {
+export function TrainingSpreadsheetView({ sessions }: {
   sessions: TrainingSession[];
-  onRemoveSession: (id: number) => void;
 }) {
   const sheet = useMemo(() => buildTrainingSpreadsheet(sessions), [sessions]);
   const valueColumns = sheet.sessions.length * 3;
 
   return (
-    <div aria-label="Trainingsvergleich als Tabelle" className="training-spreadsheet-scroll" role="region" tabIndex={0}>
+    <div aria-label="Trainingsverlauf als Tabelle" className="training-spreadsheet-scroll" role="region" tabIndex={0}>
       <table aria-label="Übungen und Sätze pro Einheit" className="training-spreadsheet">
         <colgroup><col /></colgroup>
         {sheet.sessions.map((session) => <colgroup key={session.id} span={3} />)}
@@ -30,15 +28,6 @@ export function TrainingSpreadsheetView({ sessions, onRemoveSession }: {
                   <div className="training-sheet-session-heading">
                     <strong>{session.plan.name}</strong>
                     <time dateTime={getLocalDate(date)}>{dateLabel}</time>
-                    <button
-                      aria-label={`${session.plan.name} vom ${dateLabel} aus Vergleich entfernen`}
-                      className="icon-button compact"
-                      onClick={() => onRemoveSession(session.id)}
-                      title="Aus Vergleich entfernen"
-                      type="button"
-                    >
-                      <X aria-hidden="true" size={14} />
-                    </button>
                   </div>
                 </th>
               );

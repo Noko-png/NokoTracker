@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.45
+
+- Im Trainingsverlauf lassen sich Karten- und Tabellenansicht direkt öffnen. Beide Ansichten filtern nach Trainingsplan und zeigen einen ausgewählten Monat oder die letzten X Einheiten.
+
 ## 3.1.44
 
 - Der Trainingsvergleich bietet zusätzlich eine Tabellenansicht mit Trainingstagen in Spalten, Übungen und Sätzen in Zeilen sowie Volumenwerten und Balken je Übung.

@@ -260,111 +260,47 @@ try {
     await clickText(".nav-list", "Training");
     await clickText(".topbar-actions", "Aktualisieren");
     const history = ".training-history-panel";
-    const historyDates = `Array.from(document.querySelectorAll('${history} .training-session-row time'), date => date.textContent)`;
-    const historyDetails = `${history} .training-session-details`;
-    const expectedDates = [2, -3, -7, -14, -21, -35, -300].map(offset =>
-      dateFromLocalValue(dateAfter(offset)).toLocaleDateString("de-DE", { dateStyle: "medium" }),
-    );
-    await waitFor(`${historyDates}.length === 5`);
-    assert.deepEqual(await evaluate(historyDates), expectedDates.slice(0, 5));
-    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${history} table thead th'), cell => cell.textContent)`),
-      ["Datum", "Plan", "Sätze"]);
-    await clickText(".training-page", "Alle Einheiten anzeigen");
-    await waitFor(`${historyDates}.length === 7`);
-    assert.deepEqual(await evaluate(historyDates), expectedDates);
-    assert.equal(await evaluate(`!!document.querySelector('${historyDetails}')`), false);
-    assert.ok(await evaluate(`Array.from(document.querySelectorAll('${history} .training-session-row'), row => row.getBoundingClientRect().height)
-      .every(height => height > 0 && height <= 44)`), `${width}px collapsed history rows must stay on a single line`);
-    assert.ok(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"));
-    await screenshot(`frontend-screenshot-training-history-${width}.png`, history);
+    const cards = history + " .training-history-session";
+    const cardDates = "Array.from(document.querySelectorAll('" + cards + " time'), time => time.dateTime)";
+    const sheet = history + " .training-spreadsheet";
+    const sheetScroll = history + " .training-spreadsheet-scroll";
+    const sheetDates = "Array.from(document.querySelectorAll('" + sheet + " .training-sheet-session time'), time => time.dateTime)";
+    const newestDates = [2, -3, -7].map(dateAfter);
+    const archiveDate = dateAfter(-300);
+    const archiveMonth = archiveDate.slice(0, 7);
+    const mutationsBeforeFiltering = mutations.length;
+    await waitFor(cardDates + ".length === 5");
+    assert.deepEqual(await evaluate(cardDates), [2, -3, -7, -14, -21].map(dateAfter));
+    assert.equal(await evaluate("document.querySelector('" + history + " input[type=checkbox]') === null"), true);
 
-    const oldestRow = `${history} tr:has(time[datetime="${dateAfter(-300)}"])`;
-    const oldestToggle = `${oldestRow} .training-session-toggle`;
-    assert.ok((await evaluate(`document.querySelector('${oldestToggle}').textContent`)).includes(planA.name));
-    assert.equal(await evaluate(`document.querySelector('${oldestRow} .training-session-count').textContent`), "1");
-    await click(oldestToggle);
-    await waitFor(`!!document.querySelector('${historyDetails}')`);
-    assert.equal(await evaluate(`document.querySelector('${oldestToggle}').getAttribute('aria-expanded')`), "true");
-    const details = await evaluate(`document.getElementById(document.querySelector('${oldestToggle}').getAttribute('aria-controls')).textContent`);
-    assert.ok(details.includes(planA.exercises[0].name));
-    assert.ok(details.includes("Notiz zur ersten Einheit"));
-    assert.match(details, /67,5 kg.*11 Wdh\..*Erster Satz im Verlauf/);
-    assert.ok(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"));
-    await screenshot(`frontend-screenshot-training-history-expanded-${width}.png`, history);
-
-    await click(oldestToggle);
-    await waitFor(`!document.querySelector('${historyDetails}')`);
-
-    const comparisonGrid = `${history} .training-comparison-grid`;
-    const comparisonCards = `${comparisonGrid} .training-comparison-session`;
-    const oldestCheckbox = `${oldestRow} input[type="checkbox"]`;
-    const newestCheckbox = `${history} tr:has(time[datetime="${dateAfter(2)}"]) input[type="checkbox"]`;
-    const mutationsBeforeComparison = mutations.length;
-    await clickText(history, "Einheiten vergleichen");
-    await click(newestCheckbox);
-    await click(oldestCheckbox);
-    await waitFor(`document.querySelectorAll('${comparisonCards}').length === 2`);
-    const cards = await evaluate(`Array.from(document.querySelectorAll('${comparisonCards}'), card => {
-      const { left, right, top, width } = card.getBoundingClientRect();
-      return { left, right, top, width, text: card.textContent };
-    }).sort((first, second) => first.left - second.left)`);
-    assert.ok(cards.every(card => card.width > 0) && cards[0].right <= cards[1].left + 1 &&
-      Math.abs(cards[0].top - cards[1].top) <= 1, `${width}px compared sessions must sit side by side`);
-    const recentCard = cards.find(card => card.text.includes(expectedDates[0]));
-    const olderCard = cards.find(card => card.text.includes(expectedDates.at(-1)));
-    assert.ok(recentCard?.text.includes(planB.exercises[0].name));
-    assert.match(recentCard.text, /8 Wdh\./);
-    assert.ok(olderCard?.text.includes(planA.exercises[0].name));
-    assert.match(olderCard.text, /67,5 kg.*11 Wdh\..*Erster Satz im Verlauf/);
-    const comparison = `document.querySelector('${comparisonGrid}')`;
-    const widths = await evaluate(`({ page: document.documentElement.scrollWidth,
-      viewport: window.innerWidth, panel: document.querySelector('${history}').clientWidth,
-      visible: ${comparison}.clientWidth, content: ${comparison}.scrollWidth,
-      rightEdge: ${comparison}.getBoundingClientRect().right })`);
-    assert.ok(widths.page <= width + 1 && widths.page <= widths.viewport && widths.rightEdge <= width + 1,
-      `${width}px layout must stay within the viewport (${JSON.stringify(widths)})`);
-    if (width >= 760) {
-      assert.equal(widths.content, widths.visible, "Both compared sessions must fit on the desktop");
-    }
-    if (widths.content > widths.visible) {
-      await evaluate(`${comparison}.scrollLeft = ${comparison}.scrollWidth`);
-      await waitFor(`${comparison}.scrollLeft > 0`);
-      await evaluate(`${comparison}.scrollLeft = 0`);
-    }
-    await screenshot(`frontend-screenshot-training-comparison-${width}.png`, comparisonGrid);
-    const thirdCheckbox = `${history} tr:has(time[datetime="${dateAfter(-3)}"]) input[type="checkbox"]`;
-    await click(thirdCheckbox);
-    await waitFor(`document.querySelectorAll('${comparisonCards}').length === 3`);
-    if (width >= 760) {
-      assert.equal(await evaluate(`new Set(Array.from(document.querySelectorAll('${comparisonCards}'), card =>
-        card.getBoundingClientRect().left)).size`), 3);
-    }
-
-    const sheet = `${history} .training-spreadsheet`;
-    const sheetScroll = `${history} .training-spreadsheet-scroll`;
+    await fill(history, "Anzahl der Einheiten", "3");
+    await waitFor(cardDates + ".length === 3");
+    assert.deepEqual(await evaluate(cardDates), newestDates);
+    await fill(history, "Trainingsplan", String(planB.id));
+    await waitFor(cardDates + ".length === 1");
+    assert.deepEqual(await evaluate(cardDates), [dateAfter(2)]);
     await clickText(history, "Tabellenansicht");
-    await waitFor(`!!document.querySelector('${sheet}') && !document.querySelector('${comparisonGrid}')`);
-    const spreadsheet = await evaluate(`(() => {
-      const table = document.querySelector('${sheet}');
-      const dataRows = (scope, selector) => Array.from(scope.querySelectorAll(selector), row =>
-        Array.from(row.querySelectorAll('td'), cell => cell.textContent.trim()));
-      return {
-        dates: Array.from(table.querySelectorAll('.training-sheet-session time'), time => time.dateTime),
-        plans: Array.from(table.querySelectorAll('.training-sheet-session'), cell => cell.textContent.trim()),
-        columns: Array.from(table.querySelectorAll('thead th'), cell => cell.textContent.trim()),
-        exercises: Array.from(table.querySelectorAll('.training-sheet-exercise'), row => ({
-          name: row.querySelector('th').textContent.trim(),
-          sets: dataRows(row.parentElement, '.training-sheet-set'),
-          totals: dataRows(row.parentElement, '.training-sheet-total')[0],
-          notes: dataRows(row.parentElement, '.training-sheet-note'),
-        })),
-      };
-    })()`);
-    assert.deepEqual(spreadsheet.dates, [-300, -3, 2].map(dateAfter));
-    assert.ok([planA, planA, planB].every((plan, index) => spreadsheet.plans[index].includes(plan.name)));
-    assert.deepEqual(spreadsheet.columns.filter(column => ["kg", "Wdh.", "Volumen"].includes(column)),
-      ["kg", "Wdh.", "Volumen", "kg", "Wdh.", "Volumen", "kg", "Wdh.", "Volumen"]);
-    assert.deepEqual(spreadsheet.exercises, [
+    await waitFor(sheetDates + ".length === 1");
+    assert.deepEqual(await evaluate(sheetDates), [dateAfter(2)]);
+
+    await fill(history, "Trainingsplan", String(planA.id));
+    await fill(history, "Zeitraum", "month");
+    await fill(history, "Monat", archiveMonth);
+    await waitFor(sheetDates + "[0] === " + JSON.stringify(archiveDate));
+    assert.deepEqual(await evaluate(sheetDates), [archiveDate]);
+    const archiveTable = await evaluate("document.querySelector('" + sheet + "').textContent");
+    assert.ok(archiveTable.includes("Notiz zur ersten Einheit"));
+    assert.ok(archiveTable.includes("Erster Satz im Verlauf"));
+
+    await fill(history, "Trainingsplan", "");
+    await fill(history, "Zeitraum", "recent");
+    await waitFor(sheetDates + ".length === 3");
+    assert.deepEqual(await evaluate(sheetDates), [...newestDates].reverse());
+    const spreadsheet = await evaluate("(() => { const table = document.querySelector('" + sheet + "');"
+      + "const dataRows = (scope, selector) => Array.from(scope.querySelectorAll(selector), row => Array.from(row.querySelectorAll('td'), cell => cell.textContent.trim()));"
+      + "return Array.from(table.querySelectorAll('.training-sheet-exercise'), row => ({ name: row.querySelector('th').textContent.trim(),"
+      + "sets: dataRows(row.parentElement, '.training-sheet-set'), totals: dataRows(row.parentElement, '.training-sheet-total')[0] })); })()");
+    assert.deepEqual(spreadsheet, [
       {
         name: planA.exercises[0].name,
         sets: [
@@ -372,50 +308,41 @@ try {
           ["—", "—", "—", "70", "4", "280", "—", "—", "—"],
         ],
         totals: ["742,5", "865", "—"],
-        notes: [["Erster Satz im Verlauf", "—", "—"]],
       },
       {
         name: planB.exercises[0].name,
         sets: [["—", "—", "—", "—", "—", "—", "0", "8", "0"]],
         totals: ["—", "—", "0"],
-        notes: [],
       },
     ]);
-    assert.ok(await evaluate(`document.documentElement.scrollWidth <= ${width} + 1 &&
-      document.querySelector('${sheetScroll}').getBoundingClientRect().right <= ${width} + 1`));
+    const scroll = "document.querySelector('" + sheetScroll + "')";
+    assert.ok(await evaluate(scroll + ".getBoundingClientRect().right <= " + (width + 1)));
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= " + (width + 1)));
     if (width < 760) {
-      await evaluate(`document.querySelector('${sheetScroll}').scrollLeft = document.querySelector('${sheetScroll}').scrollWidth`);
-      await waitFor(`document.querySelector('${sheetScroll}').scrollLeft > 0`);
-      await evaluate(`document.querySelector('${sheetScroll}').scrollLeft = 0`);
+      await evaluate(scroll + ".scrollLeft = " + scroll + ".scrollWidth");
+      await waitFor(scroll + ".scrollLeft > 0");
+      await evaluate(scroll + ".scrollLeft = 0");
     }
-    await screenshot(`frontend-screenshot-training-spreadsheet-${width}.png`, sheetScroll);
+    await screenshot("frontend-screenshot-training-history-table-" + width + ".png", history);
+
     await clickText(history, "Kartenansicht");
-    await waitFor(`!document.querySelector('${sheet}') && document.querySelectorAll('${comparisonCards}').length === 3`);
-    await click(thirdCheckbox);
+    await waitFor(cardDates + ".length === 3");
+    assert.deepEqual(await evaluate(cardDates), newestDates);
+    await fill(history, "Zeitraum", "month");
+    await fill(history, "Monat", archiveMonth);
+    await waitFor(cardDates + "[0] === " + JSON.stringify(archiveDate));
+    assert.deepEqual(await evaluate(cardDates), [archiveDate]);
+    const archiveCard = await evaluate("document.querySelector('" + cards + "').textContent");
+    assert.match(archiveCard, /67,5 kg.*11 Wdh\..*Erster Satz im Verlauf/);
+    assert.equal(mutations.length, mutationsBeforeFiltering);
 
-    await click(oldestCheckbox);
-    await waitFor(`!Array.from(document.querySelectorAll('${comparisonCards}')).some(card => card.textContent.includes(${JSON.stringify(expectedDates.at(-1))}))`);
-    assert.equal(await evaluate(`document.querySelector('${newestCheckbox}').checked`), true);
-    await clickText(history, "Vergleich beenden");
-    await waitFor(`!document.querySelector('${comparisonGrid}') && !document.querySelector('${newestCheckbox}')`);
-    assert.deepEqual(await evaluate(historyDates), expectedDates);
-    assert.equal(mutations.length, mutationsBeforeComparison);
-
-    await click(oldestToggle);
-    await waitFor(`!!document.querySelector('${historyDetails} [title="Einheit löschen"]')`);
-    await evaluate(`(() => {
-      const confirm = window.confirm;
-      window.confirm = () => true;
-      try { document.querySelector('${historyDetails} [title="Einheit löschen"]').click(); }
-      finally { window.confirm = confirm; }
-    })()`);
-    await waitFor(`${historyDates}.length === 6 && !document.querySelector('${historyDetails}')`);
-    assert.deepEqual(await evaluate(historyDates), expectedDates.slice(0, -1));
-    await clickText(".training-page", "Weniger anzeigen");
-    await waitFor(`${historyDates}.length === 5`);
-    assert.deepEqual(await evaluate(historyDates), expectedDates.slice(0, 5));
+    await evaluate("(() => { const confirm = window.confirm; window.confirm = () => true; try {"
+      + "document.querySelector('" + cards + " [title=\"Einheit löschen\"]').click();"
+      + "} finally { window.confirm = confirm; } })()");
+    await waitFor("!(" + cardDates + ").includes(" + JSON.stringify(archiveDate) + ")");
+    assert.equal((await request("/training/sessions")).length, 6);
     assert.deepEqual(browserErrors, []);
-    console.log(`PASS ${width}px: training calendar, session history, card comparison and spreadsheet view (${widths.visible}/${widths.content}px card comparison visible/total)`);
+    console.log("PASS " + width + "px: training calendar, direct card and table history, plan and period filters");
     await send("Page.navigate", { url: "about:blank" });
   }
 } finally {

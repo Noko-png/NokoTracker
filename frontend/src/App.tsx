@@ -599,7 +599,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.44";
+const appVersion = "3.1.45";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -5112,18 +5112,11 @@ function TrainingSessionExercises({ session }: { session: TrainingSession }) {
   );
 }
 
-type TrainingSessionSelection = {
-  ids: ReadonlySet<number>;
-  onToggle: (id: number) => void;
-};
-
 function TrainingSessionRow({
   onDeleteSession,
-  selection,
   session,
 }: {
   onDeleteSession: (id: number) => void;
-  selection?: TrainingSessionSelection;
   session: TrainingSession;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -5135,18 +5128,6 @@ function TrainingSessionRow({
   return (
     <>
       <tr className="training-session-row">
-        {selection && (
-          <td className="training-session-selection">
-            <label>
-              <input
-                aria-label={`${planName} vom ${dateLabel} vergleichen`}
-                checked={selection.ids.has(session.id)}
-                onChange={() => selection.onToggle(session.id)}
-                type="checkbox"
-              />
-            </label>
-          </td>
-        )}
         <th scope="row"><time dateTime={date}>{dateLabel}</time></th>
         <td className="training-session-plan">
           <button
@@ -5165,7 +5146,7 @@ function TrainingSessionRow({
       </tr>
       {expanded && (
         <tr className="training-session-details" id={detailsId}>
-          <td colSpan={selection ? 4 : 3}>
+          <td colSpan={3}>
             <div className="training-session-detail-content">
               <TrainingSessionExercises session={session} />
               <button
@@ -5189,13 +5170,11 @@ function TrainingSessionTable({
   emptyLabel,
   label,
   onDeleteSession,
-  selection,
   sessions,
 }: {
   emptyLabel: string;
   label: string;
   onDeleteSession: (id: number) => void;
-  selection?: TrainingSessionSelection;
   sessions: TrainingSession[];
 }) {
   if (sessions.length === 0) return <EmptyState label={emptyLabel} />;
@@ -5204,11 +5183,6 @@ function TrainingSessionTable({
     <table aria-label={label} className="training-session-table">
       <thead>
         <tr>
-          {selection && (
-            <th className="training-session-selection" scope="col">
-              <span className="training-selection-label">Auswahl für Vergleich</span>
-            </th>
-          )}
           <th className="training-session-date" scope="col">Datum</th>
           <th scope="col">Plan</th>
           <th className="training-session-count" scope="col">Sätze</th>
@@ -5216,120 +5190,128 @@ function TrainingSessionTable({
       </thead>
       <tbody>
         {sessions.map((session) => (
-          <TrainingSessionRow key={session.id} onDeleteSession={onDeleteSession} selection={selection} session={session} />
+          <TrainingSessionRow key={session.id} onDeleteSession={onDeleteSession} session={session} />
         ))}
       </tbody>
     </table>
   );
 }
 
-function TrainingHistoryPanel({ onDeleteSession, sessions }: {
+function TrainingHistoryPanel({ onDeleteSession, plans, sessions }: {
   onDeleteSession: (id: number) => void;
+  plans: TrainingPlan[];
   sessions: TrainingSession[];
 }) {
-  const [showAllSessions, setShowAllSessions] = useState(false);
-  const [comparisonIds, setComparisonIds] = useState<Set<number> | null>(null);
   const [spreadsheetView, setSpreadsheetView] = useState(false);
-  const recentSessionCount = 5;
-  const visibleSessions = showAllSessions ? sessions : sessions.slice(0, recentSessionCount);
-  const comparedSessions = comparisonIds ? sessions.filter((session) => comparisonIds.has(session.id)) : [];
+  const [planId, setPlanId] = useState("");
+  const [period, setPeriod] = useState<"recent" | "month">("recent");
+  const [recentCount, setRecentCount] = useState("5");
+  const [month, setMonth] = useState("");
+  const planOptions = useMemo(() => {
+    const options = new Map(sessions.map((session) => [session.plan_id, session.plan.name]));
+    for (const plan of plans) options.set(plan.id, plan.name);
+    return [...options].sort((first, second) => first[1].localeCompare(second[1], "de"));
+  }, [plans, sessions]);
+  const planSessions = useMemo(
+    () => planId ? sessions.filter((session) => String(session.plan_id) === planId) : sessions,
+    [planId, sessions],
+  );
+  const sessionsByMonth = useMemo(() => {
+    const months = new Map<string, TrainingSession[]>();
+    for (const session of planSessions) {
+      const key = getLocalDate(new Date(session.trained_at)).slice(0, 7);
+      const group = months.get(key) ?? [];
+      group.push(session);
+      months.set(key, group);
+    }
+    return months;
+  }, [planSessions]);
 
-  useEffect(() => {
-    setComparisonIds((current) => {
-      if (!current?.size) return current;
-      const availableIds = sessions.filter((session) => current.has(session.id)).map((session) => session.id);
-      return availableIds.length === current.size ? current : new Set(availableIds);
-    });
-  }, [sessions]);
-
-  function toggleComparedSession(id: number) {
-    setComparisonIds((current) => {
-      if (!current) return current;
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
+  const selectedMonth = sessionsByMonth.has(month) ? month : sessionsByMonth.keys().next().value ?? "";
+  const count = Number(recentCount);
+  const recentLimit = Number.isSafeInteger(count) && count > 0 ? count : 5;
+  const visibleSessions = period === "month"
+    ? sessionsByMonth.get(selectedMonth) ?? []
+    : planSessions.slice(0, recentLimit);
 
   return (
     <Panel
       className="training-history-panel"
       title="Trainingsverlauf"
-      actions={(sessions.length > 1 || comparisonIds !== null) && (
-        <div className="training-history-actions">
-          {sessions.length > recentSessionCount && (
-            <button
-              aria-expanded={showAllSessions}
-              className="button secondary"
-              onClick={() => setShowAllSessions((open) => !open)}
-              type="button"
-            >
-              {showAllSessions ? "Weniger anzeigen" : "Alle Einheiten anzeigen"}
-            </button>
-          )}
-          <button
-            aria-expanded={comparisonIds !== null}
-            className="button secondary"
-            onClick={() => setComparisonIds((current) => current === null ? new Set() : null)}
-            type="button"
-          >
-            {comparisonIds === null ? "Einheiten vergleichen" : "Vergleich beenden"}
-          </button>
-        </div>
+      actions={(
+        <button className="button secondary" onClick={() => setSpreadsheetView((current) => !current)} type="button">
+          {spreadsheetView ? "Kartenansicht" : "Tabellenansicht"}
+        </button>
       )}
     >
-      <div className={comparisonIds === null ? undefined : "training-comparison-picker"}>
-        <TrainingSessionTable
-          emptyLabel="Noch keine Trainingseinheiten"
-          label="Trainingsverlauf"
-          onDeleteSession={onDeleteSession}
-          selection={comparisonIds === null ? undefined : { ids: comparisonIds, onToggle: toggleComparedSession }}
-          sessions={visibleSessions}
-        />
+      <div className="training-history-filters">
+        <label>
+          <span>Trainingsplan</span>
+          <select onChange={(event) => setPlanId(event.target.value)} value={planId}>
+            <option value="">Alle Trainingspläne</option>
+            {planOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>Zeitraum</span>
+          <select value={period} onChange={(event) => setPeriod(event.target.value === "month" ? "month" : "recent")}>
+            <option value="recent">Letzte Einheiten</option>
+            <option value="month">Monat</option>
+          </select>
+        </label>
+        {period === "month" ? (
+          <label>
+            <span>Monat</span>
+            <select disabled={sessionsByMonth.size === 0} onChange={(event) => setMonth(event.target.value)} value={selectedMonth}>
+              {sessionsByMonth.size === 0 && <option value="">Kein Monat verfügbar</option>}
+              {[...sessionsByMonth.keys()].map((value) => (
+                <option key={value} value={value}>{formatMonth(value + "-01")}</option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <label>
+            <span>Anzahl der Einheiten</span>
+            <input
+              min={1}
+              onBlur={() => setRecentCount(String(recentLimit))}
+              onChange={(event) => setRecentCount(event.target.value)}
+              step={1}
+              type="number"
+              value={recentCount}
+            />
+          </label>
+        )}
       </div>
-      {comparisonIds !== null && (
-        <section aria-label="Trainingsvergleich" className="training-comparison">
-          {comparedSessions.length < 2 ? (
-            <p role="status">Wähle mindestens zwei Einheiten aus.</p>
-          ) : (
-            <>
-              <div className="training-comparison-view">
-                <button className="button secondary" onClick={() => setSpreadsheetView((current) => !current)} type="button">
-                  {spreadsheetView ? "Kartenansicht" : "Tabellenansicht"}
-                </button>
-              </div>
-              {spreadsheetView ? (
-                <TrainingSpreadsheetView sessions={comparedSessions} onRemoveSession={toggleComparedSession} />
-              ) : (
-                <div aria-label="Ausgewählte Einheiten" className="training-comparison-grid" role="region" tabIndex={0}>
-                  {comparedSessions.map((session) => {
-                    const date = getLocalDate(new Date(session.trained_at));
-                    const dateLabel = formatDate(date);
-                    return (
-                      <section className="training-comparison-session" key={session.id}>
-                        <header className="training-comparison-header">
-                          <strong>{session.plan.name}</strong>
-                          <time dateTime={date}>{dateLabel}</time>
-                          <button
-                            aria-label={`${session.plan.name} vom ${dateLabel} aus Vergleich entfernen`}
-                            className="icon-button compact"
-                            onClick={() => toggleComparedSession(session.id)}
-                            title="Aus Vergleich entfernen"
-                            type="button"
-                          >
-                            <X aria-hidden="true" size={16} />
-                          </button>
-                        </header>
-                        <TrainingSessionExercises session={session} />
-                      </section>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-        </section>
+      {visibleSessions.length === 0 ? (
+        <EmptyState label={sessions.length === 0 ? "Noch keine Trainingseinheiten" : "Keine Einheiten für diese Auswahl"} />
+      ) : spreadsheetView ? (
+        <TrainingSpreadsheetView sessions={visibleSessions} />
+      ) : (
+        <div aria-label="Trainingseinheiten" className="training-history-grid" role="region" tabIndex={0}>
+          {visibleSessions.map((session) => {
+            const date = getLocalDate(new Date(session.trained_at));
+            const dateLabel = formatDate(date);
+            return (
+              <section className="training-history-session" key={session.id}>
+                <header className="training-history-session-header">
+                  <strong>{session.plan.name}</strong>
+                  <time dateTime={date}>{dateLabel}</time>
+                  <button
+                    aria-label={session.plan.name + " vom " + dateLabel + " löschen"}
+                    className="icon-button compact danger"
+                    onClick={() => onDeleteSession(session.id)}
+                    title="Einheit löschen"
+                    type="button"
+                  >
+                    <Trash2 aria-hidden="true" size={16} />
+                  </button>
+                </header>
+                <TrainingSessionExercises session={session} />
+              </section>
+            );
+          })}
+        </div>
       )}
     </Panel>
   );
@@ -5986,7 +5968,7 @@ function TrainingPage({
             </form>
           </Panel>
 
-          <TrainingHistoryPanel key={userId} onDeleteSession={onDeleteSession} sessions={sortedSessions} />
+          <TrainingHistoryPanel key={userId} onDeleteSession={onDeleteSession} plans={plans} sessions={sortedSessions} />
         </div>
 
       </section>
