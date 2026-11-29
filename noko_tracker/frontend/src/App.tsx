@@ -599,7 +599,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.49";
+const appVersion = "3.1.50";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -4766,7 +4766,7 @@ function DashboardPage({
         <div className="section-header">
           <div>
             <p className="eyebrow">Heute</p>
-            <h2>Aktuelle Naehrwerte</h2>
+            <h2>Aktuelle Nährwerte</h2>
           </div>
           <button
             className="button secondary"
@@ -4777,7 +4777,7 @@ function DashboardPage({
             Kalorientracker
           </button>
         </div>
-        <div className="dashboard-nutrition-grid" aria-label="Naehrwerte heute">
+        <div className="dashboard-nutrition-grid" aria-label="Nährwerte heute">
         {macroMeta.map((macro) => (
           <button
             className={`dashboard-nutrition-card dashboard-link-card ${macro.tone}`}
@@ -6454,7 +6454,7 @@ function CalendarPage({
           <div className="calendar-group-info">
             <strong>{group.name}</strong>
             {suppressedGroupNames(group) && (
-              <small>Verdraengt: {suppressedGroupNames(group)}</small>
+              <small>Verdrängt {suppressedGroupNames(group)}</small>
             )}
             {group.hide_from_dashboard_and_month && (
               <small>Dashboard/Monat ausgeblendet</small>
@@ -7488,7 +7488,7 @@ function CalendarPage({
               </label>
               {groups.some((group) => group.id !== editingGroupId) && (
                 <div className="calendar-link-options">
-                  <span>Verdraengt Kalender</span>
+                  <span>Kalender verdrängen</span>
                   {groups
                     .filter((group) => group.id !== editingGroupId)
                     .map((group) => (
@@ -8284,7 +8284,7 @@ function InventoryPage({
           <h2>
             Bestandsübersicht{" "}
             <span>
-              {displayedInventory.length} Produkte,{" "}
+              {displayedInventory.length} {displayedInventory.length === 1 ? "Produkt" : "Produkte"},{" "}
               {formatCurrency(totalInventoryValue)} Gesamtwert
             </span>
           </h2>
@@ -8303,21 +8303,21 @@ function InventoryPage({
         <div className="inventory-warning-strip">
           <div className="inventory-alert-bars">
             <div className="inventory-alert expired">
-              <strong>{expiredCount}</strong>
-              <span className="inventory-alert-label">Produkte sind abgelaufen</span>
+              <strong>{expiredCount}</strong>{" "}
+              <span className="inventory-alert-label">{expiredCount === 1 ? "Produkt ist" : "Produkte sind"} abgelaufen</span>
             </div>
             <div className="inventory-alert overdue">
-              <strong>{overdueCount}</strong>
-              <span className="inventory-alert-label">Produkte sind überfaellig</span>
+              <strong>{overdueCount}</strong>{" "}
+              <span className="inventory-alert-label">{overdueCount === 1 ? "Produkt ist" : "Produkte sind"} überfällig</span>
             </div>
             <div className="inventory-alert due">
-              <strong>{dueSoonCount}</strong>
+              <strong>{dueSoonCount}</strong>{" "}
               <span className="inventory-alert-label">
-                Produkte sind fällig innerhalb der nächsten 5 Tage
+                {dueSoonCount === 1 ? "Produkt ist" : "Produkte sind"} innerhalb der nächsten 5 Tage fällig
               </span>
             </div>
             <div className="inventory-alert low" title="Gesamtbestand aller aktiven Lebensmittel mit Mindestbestand aus den Stammdaten">
-              <strong>{lowStockCount}</strong>
+              <strong>{lowStockCount}</strong>{" "}
               <span className="inventory-alert-label">
                 {lowStockCount === 1 ? "Produkt ist" : "Produkte sind"} unter
                 Mindestbestand
@@ -11457,7 +11457,7 @@ function RecipesPage({
             <button
               className="recipe-builder-back"
               onClick={onCloseEditor}
-              title="Zurueck"
+              title="Zurück"
               type="button"
             >
               <ChevronLeft size={28} />
@@ -11472,10 +11472,10 @@ function RecipesPage({
 
           <div className="recipe-builder-form">
             <section className="recipe-builder-section">
-              <h3>Build your recipe</h3>
+              <h3>Rezeptdetails</h3>
               <div className="recipe-builder-field-head">
-                <span>Recipe Name</span>
-                <small>Required</small>
+                <span>Rezeptname</span>
+                <small>Pflichtfeld</small>
               </div>
               <input
                 aria-label="Rezeptname"
@@ -11500,12 +11500,12 @@ function RecipesPage({
               </label>
 
               <label className="recipe-builder-field">
-                <span>Tags</span>
+                <span>Schlagwörter</span>
                 <input
                   onChange={(event) =>
                     onFormChange({ ...form, tags: event.target.value })
                   }
-                  placeholder="Fruehstueck, Mahlzeit, Nudeln, Reis, Veg"
+                  placeholder="Frühstück, Mittagessen, Nudeln, Reis, vegetarisch"
                   value={form.tags}
                 />
               </label>
@@ -11517,11 +11517,11 @@ function RecipesPage({
               />
 
               <div className="recipe-builder-field-head">
-                <span>Serving Quantity</span>
-                <small>Required</small>
+                <span>Portionsanzahl</span>
+                <small>Pflichtfeld</small>
               </div>
               <input
-                aria-label="Serving Quantity"
+                aria-label="Portionsanzahl"
                 inputMode="decimal"
                 onChange={(event) =>
                   onFormChange({ ...form, servings: event.target.value })
@@ -11533,13 +11533,13 @@ function RecipesPage({
               />
 
               <label className="recipe-builder-field">
-                <span>Total Weight</span>
+                <span>Gesamtgewicht</span>
                 <div className="recipe-builder-suffix-field">
                   <input readOnly value={formatNumber(ingredientWeight)} />
                   <strong>g</strong>
                 </div>
                 {perServingWeight !== null && (
-                  <small>Per serving weight will be {formatNumber(perServingWeight)} g</small>
+                  <small>{formatNumber(perServingWeight)} g pro Portion</small>
                 )}
               </label>
             </section>
@@ -11547,13 +11547,13 @@ function RecipesPage({
             <section className="recipe-builder-section">
               <div className="recipe-builder-section-head">
                 <div>
-                  <h3>Ingredients</h3>
-                  <p>Weight of ingredients is {formatNumber(ingredientWeight)} g</p>
+                  <h3>Zutaten</h3>
+                  <p>Zutatengewicht {formatNumber(ingredientWeight)} g</p>
                 </div>
                 <button
                   className="recipe-builder-round-button"
                   onClick={() => setIngredientEditorOpen((open) => !open)}
-                  title="Zutat hinzufuegen"
+                  title="Zutat hinzufügen"
                   type="button"
                 >
                   <Plus size={28} />
@@ -11583,7 +11583,7 @@ function RecipesPage({
                               {formatNumber(getIngredientCalories(ingredient, productUnits))}
                               kcal · {formatNumber(ingredient.food.protein_per_100g)}P{" "}
                               {formatNumber(ingredient.food.fat_per_100g)}F{" "}
-                              {formatNumber(ingredient.food.carbs_per_100g)}C ·{" "}
+                              {formatNumber(ingredient.food.carbs_per_100g)} KH ·{" "}
                               {formatFractionalQuantity(ingredient.quantity)} {ingredient.unit}
                             </span>
                           </div>
@@ -11617,7 +11617,7 @@ function RecipesPage({
                             onClick={() =>
                               onDeletePendingIngredient(ingredient.temp_id)
                             }
-                            title="Zutat loeschen"
+                            title="Zutat löschen"
                             type="button"
                           >
                             <Trash2 size={18} />
@@ -11701,7 +11701,7 @@ function RecipesPage({
                       </label>
                       <button className="button primary" type="submit">
                         <Plus size={16} />
-                        Hinzufuegen
+                        Hinzufügen
                       </button>
                     </form>
                   )}
@@ -11726,7 +11726,7 @@ function RecipesPage({
                               {formatNumber(getIngredientCalories(ingredient, productUnits))}
                               kcal · {formatNumber(ingredient.food.protein_per_100g)}P{" "}
                               {formatNumber(ingredient.food.fat_per_100g)}F{" "}
-                              {formatNumber(ingredient.food.carbs_per_100g)}C ·{" "}
+                              {formatNumber(ingredient.food.carbs_per_100g)} KH ·{" "}
                               {formatFractionalQuantity(ingredient.quantity)} {ingredient.unit}
                             </span>
                           </div>
@@ -11760,7 +11760,7 @@ function RecipesPage({
                             onClick={() =>
                               onDeleteIngredient(editingRecipe.id, ingredient.id)
                             }
-                            title="Zutat loeschen"
+                            title="Zutat löschen"
                             type="button"
                           >
                             <Trash2 size={18} />
@@ -11844,7 +11844,7 @@ function RecipesPage({
                       </label>
                       <button className="button primary" type="submit">
                         <Plus size={16} />
-                        Hinzufuegen
+                        Hinzufügen
                       </button>
                     </form>
                   )}
@@ -11853,7 +11853,7 @@ function RecipesPage({
             </section>
 
             <section className="recipe-builder-section">
-              <h3>Nutrition</h3>
+              <h3>Nährwerte</h3>
               <div className="recipe-builder-nutrition-grid">
                 {macroMeta.map((macro) => (
                   <article className="recipe-builder-nutrition-card" key={macro.key}>
@@ -11861,7 +11861,7 @@ function RecipesPage({
                     <span>
                       {perServingNutrition === null
                         ? "—"
-                        : `${formatNumber(perServingNutrition[macro.key])} ${macro.key === "calories" ? "kcal" : "g"} per serving`}
+                        : `${formatNumber(perServingNutrition[macro.key])} ${macro.key === "calories" ? "kcal" : "g"} pro Portion`}
                     </span>
                     <div className="recipe-builder-meter">
                       <span
@@ -11880,10 +11880,10 @@ function RecipesPage({
             </section>
 
             <section className="recipe-builder-section">
-              <h3>Preparation (optional)</h3>
+              <h3>Zubereitung (optional)</h3>
               <div className="recipe-builder-time-grid">
                 <label className="recipe-builder-field">
-                  <span>Preparation Time</span>
+                  <span>Vorbereitungszeit</span>
                   <div className="recipe-builder-suffix-field">
                     <input
                       min="0"
@@ -11900,7 +11900,7 @@ function RecipesPage({
                   </div>
                 </label>
                 <label className="recipe-builder-field">
-                  <span>Cooking Time</span>
+                  <span>Garzeit</span>
                   <div className="recipe-builder-suffix-field">
                     <input
                       min="0"
@@ -11918,25 +11918,25 @@ function RecipesPage({
                 </label>
               </div>
               <label className="recipe-builder-field">
-                <span>Description</span>
+                <span>Beschreibung</span>
                 <textarea
                   maxLength={1500}
                   onChange={(event) =>
                     onFormChange({ ...form, description: event.target.value })
                   }
-                  placeholder="Describe the recipe"
+                  placeholder="Beschreibe das Rezept"
                   value={form.description}
                 />
                 <small>{form.description.length}/1500</small>
               </label>
               <div className="recipe-builder-section-head">
                 <div>
-                  <h3>Steps</h3>
-                  <p>Add preparation steps</p>
+                  <h3>Zubereitungsschritte</h3>
                 </div>
                 <button
                   className="recipe-builder-round-button"
                   onClick={onRecipeStepAdd}
+                  title="Schritt hinzufügen"
                   type="button"
                 >
                   <Plus size={28} />
@@ -11953,13 +11953,13 @@ function RecipesPage({
                 {recipeSteps.map((step, index) => (
                   <article className="recipe-builder-step" key={`${step}-${index}`}>
                     <div>
-                      <strong>Step {index + 1}</strong>
+                      <strong>Schritt {index + 1}</strong>
                       <p>{step}</p>
                     </div>
                     <button
                       className="recipe-builder-delete"
                       onClick={() => onRecipeStepRemove(index)}
-                      title="Schritt loeschen"
+                      title="Schritt löschen"
                       type="button"
                     >
                       <Trash2 size={18} />
@@ -11980,7 +11980,7 @@ function RecipesPage({
                   type="button"
                 >
                   <Trash2 size={16} />
-                  Rezept loeschen
+                  Rezept löschen
                 </button>
               )}
               <button

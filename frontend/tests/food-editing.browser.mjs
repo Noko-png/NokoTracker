@@ -419,6 +419,7 @@ try {
     await clickButton('.topbar-actions', 'Aktualisieren');
     await waitFor("!document.querySelector('.loading-bar')");
     await waitFor("document.querySelector('.inventory-alert.low strong')?.textContent === '1'");
+    assert.equal(await evaluate("document.querySelector('.inventory-alert.low').textContent.trim()"), '1 Produkt ist unter Mindestbestand');
     await click('.inventory-minimum-stock summary');
     assert.match(await evaluate("document.querySelector('.inventory-minimum-stock').textContent"), /Mindestbestand ohne Einlagerung/);
     assert.match(await evaluate("document.querySelector('.inventory-minimum-stock').textContent"), /Fehlen: 2 kg/);
@@ -443,6 +444,7 @@ try {
     await clickButton('.topbar-actions', 'Aktualisieren');
     await waitFor("!document.querySelector('.loading-bar')");
     await waitFor("document.querySelector('.inventory-alert.low strong')?.textContent === '0'");
+    assert.equal(await evaluate("document.querySelector('.inventory-alert.low').textContent.trim()"), '0 Produkte sind unter Mindestbestand');
     assert.equal(await evaluate("Boolean(document.querySelector('.inventory-minimum-stock'))"), false);
     console.log(`PASS ${width}px minimum stock: master data works without stock, lots convert into one total, changed master minimum applies immediately`);
 
@@ -590,7 +592,7 @@ try {
     await waitFor("!document.querySelector('.loading-bar')");
     await click('[title="Gerichte"]');
     await clickButton('.recipes-page .section-header', 'Gericht erstellen');
-    await click('[title="Zutat hinzufuegen"]');
+    await click('[title="Zutat hinzufügen"]');
     const ingredientForm = '.recipe-builder-add-ingredient';
     const ingredientUnit = field(ingredientForm, 'Einheit');
     const ingredientUnits = `Array.from((${ingredientUnit}).options, option => option.value).filter(Boolean)`;
@@ -606,10 +608,10 @@ try {
     await click(`${ingredientForm} button[type=submit]`);
 
     const macroCards = "Array.from(document.querySelectorAll('.recipe-builder-nutrition-card > span'), el => el.textContent.trim())";
-    const servingInput = "document.querySelector('input[aria-label=\"Serving Quantity\"]')";
-    await waitFor(`${macroCards}[0] === '160 kcal per serving'`);
+    const servingInput = "document.querySelector('input[aria-label=Portionsanzahl]')";
+    await waitFor(`${macroCards}[0] === '160 kcal pro Portion'`);
     await setInputValue(servingInput, '2');
-    assert.deepEqual(await evaluate(macroCards), ['80 kcal per serving', '6 g per serving', '2 g per serving', '8 g per serving']);
+    assert.deepEqual(await evaluate(macroCards), ['80 kcal pro Portion', '6 g pro Portion', '2 g pro Portion', '8 g pro Portion']);
     await setInputValue("document.querySelector('input[aria-label=Rezeptname]')", 'Tomaten als Testgericht');
     await clickButton('.recipe-builder-footer', 'Rezept anlegen');
     await waitFor("!document.querySelector('.recipe-builder-page')");
@@ -620,15 +622,16 @@ try {
     await clickButton('.recipe-card', 'Nährwerte');
     await waitFor("document.querySelector('.recipe-card .nutrition-mini') !== null");
     await click('[title="Gericht bearbeiten"]');
-    await waitFor(`${macroCards}[0] === '80 kcal per serving'`);
+    await waitFor(`${macroCards}[0] === '80 kcal pro Portion'`);
+    assert.ok(await evaluate("Array.from(document.querySelectorAll('.recipe-builder-footer button')).some(button => button.textContent.trim() === 'Rezept löschen')"));
     await setInputValue(servingInput, '4');
-    assert.deepEqual(await evaluate(macroCards), ['40 kcal per serving', '3 g per serving', '1 g per serving', '4 g per serving']);
+    assert.deepEqual(await evaluate(macroCards), ['40 kcal pro Portion', '3 g pro Portion', '1 g pro Portion', '4 g pro Portion']);
     await setInputValue(servingInput, '1/2');
-    assert.equal(await evaluate(`${macroCards}[0]`), '320 kcal per serving');
+    assert.equal(await evaluate(`${macroCards}[0]`), '320 kcal pro Portion');
     await setInputValue(servingInput, '');
     assert.equal(await evaluate(`${macroCards}[0]`), '—');
     assert.equal((await request(`/recipes/${recipe.id}`)).servings, 2);
-    await click('[title="Zutat hinzufuegen"]');
+    await click('[title="Zutat hinzufügen"]');
     await fill(ingredientForm, 'Lebensmittel', cannedFood.name);
     assert.deepEqual(await evaluate(ingredientUnits), ['Dose', 'g', 'Portion']);
     await setInputValue(servingInput, '4');

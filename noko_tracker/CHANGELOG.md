@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.50
+
+- Bestandswarnungen zeigen einen Abstand zwischen Anzahl und Produkttext. Dashboard und Kalender verwenden die passenden Umlaute.
+- Rezepteditor und Rezeptaktionen sind auf Deutsch beschriftet.
+
 ## 3.1.49
 
 - Das angezeigte Gewicht pro Portion zubereiteter Gerichte wird auf ganze Gramm gerundet.
