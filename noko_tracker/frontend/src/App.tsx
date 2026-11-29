@@ -599,7 +599,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.50";
+const appVersion = "3.1.51";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -13389,6 +13389,7 @@ function NutritionPage({
             <div className="nutrition-sheet-grip" />
             <div className="nutrition-sheet-top">
               <button
+                aria-label="Menü schließen"
                 className="nutrition-sheet-round"
                 onClick={closeAddSheet}
                 type="button"
@@ -13409,7 +13410,12 @@ function NutritionPage({
                   {formatNumber(nutrition.goals.protein, 0)} P
                 </span>
               </div>
-              <button className="nutrition-sheet-round" type="button">
+              <button
+                aria-label="Menü einklappen"
+                className="nutrition-sheet-round"
+                onClick={closeAddSheet}
+                type="button"
+              >
                 <ChevronDown size={24} />
               </button>
             </div>

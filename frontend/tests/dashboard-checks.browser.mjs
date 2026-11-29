@@ -97,6 +97,16 @@ try {
     assert.equal((await request("/shopping-list")).find(item => item.id === shopping.id).is_checked, true);
     await click('[title="ToDo Tracker"]');
     await waitFor("Boolean(document.querySelector('.todo-item.completed'))");
+    if (width < 760) {
+      const actionsBesideNote = await evaluate(`(() => {
+        const todo = document.querySelector(".todo-item.completed");
+        const check = todo.querySelector(".check-button").getBoundingClientRect();
+        const note = todo.querySelector(".todo-item-main").getBoundingClientRect();
+        const actions = todo.querySelector(".row-actions").getBoundingClientRect();
+        return actions.left >= note.right && Math.abs(actions.top - check.top) <= 1;
+      })()`);
+      assert.ok(actionsBesideNote, "Completed ToDo actions stay beside the note on mobile");
+    }
     await click('.todo-item.completed [title="Wieder oeffnen"]');
     await waitFor("Boolean(document.querySelector('.todo-item:not(.completed)'))");
     await click('[title="Einkaufsliste"]');

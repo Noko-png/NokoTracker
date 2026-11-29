@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.51
+
+- Erledigte To-dos zeigen ihre Aktionen auf schmalen Bildschirmen in derselben Zeile.
+- Der Pfeil im Plus-Menü des Kalorientrackers klappt das Menü ein. Die Seite im Hintergrund bleibt beim Öffnen und Scrollen an ihrer Position.
+
 ## 3.1.50
 
 - Bestandswarnungen zeigen einen Abstand zwischen Anzahl und Produkttext. Dashboard und Kalender verwenden die passenden Umlaute.

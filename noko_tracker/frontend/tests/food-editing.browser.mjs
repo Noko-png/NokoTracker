@@ -98,6 +98,44 @@ async function clickButton(scope, text) {
   await waitFor(`Boolean(${expression})`);
   await evaluate(`${expression}.click()`);
 }
+async function wheel(x, y, deltaY) {
+  await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
+  await send("Runtime.evaluate", {
+    expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+    awaitPromise: true,
+  });
+}
+async function assertNutritionSheetScroll() {
+  const sheet = "document.querySelector('.nutrition-add-sheet')";
+  const backgroundTop = "document.querySelector('.nutrition-log-shell').getBoundingClientRect().top";
+  await waitFor("document.querySelector('.nutrition-hour-add') !== null");
+  await evaluate("window.scrollTo(0, 160)");
+  const scrollBeforeOpen = await evaluate("window.scrollY");
+  assert.ok(scrollBeforeOpen > 0);
+  const topBeforeOpen = await evaluate(backgroundTop);
+
+  await click(".nutrition-hour-add");
+  await waitFor(`${sheet}?.scrollHeight > ${sheet}?.clientHeight`);
+  await waitFor("document.elementFromPoint(4, 4)?.matches('.nutrition-sheet-backdrop')");
+  await wheel(4, 4, 300);
+  assert.equal(await evaluate(backgroundTop), topBeforeOpen, "Wheel over the backdrop must leave the page at its original position");
+
+  const { x, y } = await evaluate(`(() => {
+    const rect = ${sheet}.getBoundingClientRect();
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.bottom - 32) };
+  })()`);
+  const start = await evaluate(`${sheet}.scrollTop`);
+  await wheel(x, y, 1200);
+  await waitFor(`${sheet}.scrollTop > ${start}`);
+  await wheel(x, y, 1200);
+  assert.equal(await evaluate(backgroundTop), topBeforeOpen, "Wheel over the sheet's end must leave the page in place");
+
+  await click('.nutrition-sheet-top button[aria-label="Menü einklappen"]');
+  await waitFor(`!${sheet}`);
+  assert.equal(await evaluate("window.scrollY"), scrollBeforeOpen, "Closing must restore the page scroll position");
+  await wheel(x, y, 300);
+  await waitFor(`window.scrollY > ${scrollBeforeOpen}`);
+}
 async function screenshot(name) {
   if (!process.env.FOOD_TEST_SCREENSHOTS) return;
   const { data } = await send('Page.captureScreenshot', { format: 'png' });
@@ -768,6 +806,19 @@ try {
     await openTrackerPlanner();
     assert.deepEqual(await visibleDayLabels(), rangeLabels.slice(1));
     console.log(`PASS ${width}px tracker Mealprep: seven days from the selected date on every opening`);
+
+    for (let index = 1; index <= 8; index += 1) {
+      await request("/foods", "POST", { name: `Scrolltest ${index}`, product_unit_id: unit.id });
+    }
+    await send("Emulation.setDeviceMetricsOverride", {
+      width, height: 560, deviceScaleFactor: 1, mobile: width < 760,
+    });
+    await send("Page.navigate", { url: frontend });
+    await waitFor("document.body.innerText.includes('Kalendertest')");
+    await waitFor("!document.querySelector('.loading-bar')");
+    await click('[title="Kalorientracker"]');
+    await assertNutritionSheetScroll();
+    console.log(`PASS ${width}px tracker add sheet: background stays in place, menu scrolls internally and chevron restores page scrolling`);
   }
 } finally {
   await send("Page.navigate", { url: "about:blank" });
