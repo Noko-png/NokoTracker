@@ -599,7 +599,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.46";
+const appVersion = "3.1.47";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -11578,9 +11578,9 @@ function RecipesPage({
                             </strong>
                             <span>
                               {formatNumber(getIngredientCalories(ingredient, productUnits))}
-                              kcal Â· {formatNumber(ingredient.food.protein_per_100g)}P{" "}
+                              kcal · {formatNumber(ingredient.food.protein_per_100g)}P{" "}
                               {formatNumber(ingredient.food.fat_per_100g)}F{" "}
-                              {formatNumber(ingredient.food.carbs_per_100g)}C Â·{" "}
+                              {formatNumber(ingredient.food.carbs_per_100g)}C ·{" "}
                               {formatFractionalQuantity(ingredient.quantity)} {ingredient.unit}
                             </span>
                           </div>

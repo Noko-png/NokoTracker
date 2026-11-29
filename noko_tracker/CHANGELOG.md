@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.47
+
+- Im Rezepteditor werden die Trennpunkte in der Zutatenliste korrekt angezeigt.
+
 ## 3.1.46
 
 - Die Ansicht **Letzte Einheiten** zeigt höchstens 25 Trainingseinheiten.
