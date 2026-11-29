@@ -1,6 +1,7 @@
 import math
 
 from fastapi import HTTPException
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .. import crud, models, schemas
@@ -10,6 +11,21 @@ from . import nutrition_service
 
 MASS_UNITS = {"g", "kg", "mg", "oz", "lb"}
 VOLUME_UNITS = {"ml", "l"}
+
+
+def repair_prepared_serving_units(db: Session) -> None:
+    food = models.Food
+    item = models.InventoryItem
+    prepared = (food.brand == "Zubereitet", food.category == "Gericht")
+    db.execute(update(item).where(
+        item.food_id.in_(select(food.id).where(*prepared)),
+        func.lower(func.trim(item.unit)) == "portion",
+        func.lower(func.trim(item.serving_unit)) == "portion",
+    ).values(serving_unit="g"))
+    db.execute(update(food).where(
+        *prepared,
+        func.lower(func.trim(food.serving_unit)) == "portion",
+    ).values(serving_unit="g"))
 
 
 def _quantity_factor(db: Session, item: models.InventoryItem) -> tuple[str, float] | None:

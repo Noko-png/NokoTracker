@@ -13,7 +13,7 @@ from app import models, schemas, security
 from app.database import Base, get_db
 from app.routers import foods, inventory, meals, product_units, recipes, shopping
 from app.services import nutrition_service
-from app.services.inventory_stock import add_or_merge_inventory
+from app.services.inventory_stock import add_or_merge_inventory, repair_prepared_serving_units
 from app.services.receipt_import_service import book_receipt_import
 from test_security import request
 
@@ -333,6 +333,22 @@ class InventoryMergingTest(unittest.TestCase):
         prepared = self.call("POST", f'/recipes/{recipe["id"]}/prepare', status=201)
         self.assertEqual(prepared["consumed"][0]["quantity"], 200)
         self.assertEqual(prepared["inventory_item"]["unit"], "Portion")
+        self.assertEqual((prepared["inventory_item"]["serving_size"], prepared["inventory_item"]["serving_unit"]), (200, "g"))
+        prepared_food_id = prepared["inventory_item"]["food_id"]
+        with Session(self.engine) as db:
+            prepared_food = db.get(models.Food, prepared_food_id)
+            prepared_item = db.get(models.InventoryItem, prepared["inventory_item"]["id"])
+            self.assertEqual((prepared_food.serving_size, prepared_food.serving_unit), (200, "g"))
+            prepared_food.serving_unit = "Portion"
+            prepared_item.serving_unit = "Portion"
+            prepared_item.serving_size = 180
+            db.flush()
+            repair_prepared_serving_units(db)
+            db.refresh(prepared_item)
+            db.refresh(prepared_food)
+            self.assertEqual((prepared_item.quantity, prepared_item.unit, prepared_item.serving_size, prepared_item.serving_unit),
+                             (1, "Portion", 180, "g"))
+            self.assertEqual((prepared_food.serving_size, prepared_food.serving_unit), (200, "g"))
         self.assertEqual(self.call("GET", f'/inventory/{first["id"]}')["quantity"], 1.5)
         meal = self.call("POST", "/meals/logs", {
             "food_id": self.food["id"], "quantity": 100, "unit": "g", "deduct_inventory": True,

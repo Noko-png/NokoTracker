@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.48
+
+- Bei zubereiteten Gerichten wird das Gewicht pro Portion in Gramm angegeben. Bestehende Bestandspositionen werden beim Start korrigiert.
+
 ## 3.1.47
 
 - Im Rezepteditor werden die Trennpunkte in der Zutatenliste korrekt angezeigt.

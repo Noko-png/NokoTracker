@@ -227,7 +227,7 @@ def recipe_prepared_food(
     food.category = "Gericht"
     food.product_unit_id = product_unit.id
     food.serving_size = serving_size
-    food.serving_unit = product_unit.name
+    food.serving_unit = "g"
     food.calories_per_100g = calories_per_100g
     food.protein_per_100g = protein_per_100g
     food.fat_per_100g = fat_per_100g

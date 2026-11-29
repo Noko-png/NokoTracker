@@ -10,6 +10,7 @@ from sqlalchemy.exc import OperationalError
 
 from . import crud, models
 from .database import DATABASE_URL, SessionLocal, engine
+from .services.inventory_stock import repair_prepared_serving_units
 from .security import LOCAL_FRONTEND_ORIGINS, install_security, migrate_security_schema
 from .routers import (
     backups,
@@ -634,6 +635,8 @@ def sync_existing_inventory_foods() -> None:
 ensure_default_product_units()
 sync_existing_storage_locations()
 sync_existing_inventory_foods()
+with SessionLocal.begin() as db:
+    repair_prepared_serving_units(db)
 
 
 def drop_sqlite_obsolete_nutrition_columns() -> None:
@@ -945,7 +948,7 @@ ensure_default_user()
 app = FastAPI(
     title="Heim-ERP Backend",
     description="Backend API fuer ein privates Heim-ERP mit Kalender, Vorrat, Rezepten, Mahlzeiten und Einkaufsliste.",
-    version="3.1.47",
+    version="3.1.48",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
