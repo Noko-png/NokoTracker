@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.46
+
+- Die Ansicht **Letzte Einheiten** zeigt höchstens 25 Trainingseinheiten.
+
 ## 3.1.45
 
 - Im Trainingsverlauf lassen sich Karten- und Tabellenansicht direkt öffnen. Beide Ansichten filtern nach Trainingsplan und zeigen einen ausgewählten Monat oder die letzten X Einheiten.

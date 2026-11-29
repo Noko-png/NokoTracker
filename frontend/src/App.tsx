@@ -599,7 +599,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.45";
+const appVersion = "3.1.46";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -5229,7 +5229,7 @@ function TrainingHistoryPanel({ onDeleteSession, plans, sessions }: {
 
   const selectedMonth = sessionsByMonth.has(month) ? month : sessionsByMonth.keys().next().value ?? "";
   const count = Number(recentCount);
-  const recentLimit = Number.isSafeInteger(count) && count > 0 ? count : 5;
+  const recentLimit = Number.isSafeInteger(count) && count > 0 ? Math.min(count, 25) : 5;
   const visibleSessions = period === "month"
     ? sessionsByMonth.get(selectedMonth) ?? []
     : planSessions.slice(0, recentLimit);
@@ -5274,6 +5274,7 @@ function TrainingHistoryPanel({ onDeleteSession, plans, sessions }: {
             <span>Anzahl der Einheiten</span>
             <input
               min={1}
+              max={25}
               onBlur={() => setRecentCount(String(recentLimit))}
               onChange={(event) => setRecentCount(event.target.value)}
               step={1}
