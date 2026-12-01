@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.53
+
+- Die mobile NokoTracker-Leiste mit Menüknopf bleibt beim Scrollen sichtbar.
+- Beim Tippen rücken Suchfeld und scrollbare Vorschlagsliste nach oben. Auch ohne Größenmeldung durch die Tastatur platziert die App beide im oberen Bildschirmbereich.
+
 ## 3.1.52
 
 - Die Suchvorschläge in Bestand, Rezepten, Einkaufsliste und Kalorientracker bleiben beim Öffnen der Handytastatur im sichtbaren Bereich.

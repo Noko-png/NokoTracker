@@ -160,7 +160,10 @@ export function FoodSearchField({
                 aria-selected={activeIndex >= 0 ? food.id === activeFoodId : String(food.id) === selectedFoodId}
                 id={`${resultsId}-${food.id}`}
                 key={food.id}
-                onClick={() => selectFood(food)}
+                onClick={() => {
+                  selectFood(food);
+                  if (navigator.maxTouchPoints > 0) inputRef.current?.blur();
+                }}
                 onPointerDown={(event) => event.preventDefault()}
                 role="option"
                 tabIndex={-1}

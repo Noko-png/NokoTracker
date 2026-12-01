@@ -601,7 +601,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.52";
+const appVersion = "3.1.53";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -2127,6 +2127,7 @@ export default function App() {
 
     function focusInputTarget(event: Event) {
       const target = event.target;
+      if (target instanceof HTMLInputElement && target.closest("[data-search-region]")) return;
       if (
         target instanceof HTMLInputElement ||
         target instanceof HTMLSelectElement ||
@@ -13486,7 +13487,7 @@ function NutritionPage({
                         value={nutritionSearch}
                       />
                     </label>
-                    <div className="nutrition-pick-list" data-search-results>
+                    <div className="nutrition-pick-list" data-search-results="nutrition">
                       {form.kind === "food"
                         ? filteredFoods.map((food) => {
                             const productUnit = productUnitNameForFood(

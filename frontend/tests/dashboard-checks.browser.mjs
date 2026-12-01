@@ -70,7 +70,7 @@ try {
     await send("Page.navigate", { url: frontend });
     await waitFor("document.body.innerText.includes('Kalendertest')");
     await click('[title="Dashboard"]');
-    await waitFor(`Boolean(document.querySelector(${JSON.stringify(todoButton)})) && Boolean(document.querySelector(${JSON.stringify(shoppingButton)}))`);
+    await waitFor(`Boolean(document.querySelector(${JSON.stringify(todoButton)})) && Boolean(document.querySelector(${JSON.stringify(shoppingButton)})) && !document.querySelector('.loading-bar')`);
     assert.equal(await evaluate("document.querySelectorAll('.dashboard-check-row button button').length"), 0);
 
     for (const [selector, kind] of [[todoButton, "todo"], [shoppingButton, "shopping"]]) {
@@ -127,6 +127,32 @@ try {
     await send("Page.reload");
     await waitFor("document.querySelector('.dashboard-clean-page')?.textContent.includes('Keine offenen ToDos') && document.querySelector('.dashboard-clean-page')?.textContent.includes('Keine offenen Artikel')");
     console.log(`PASS ${width}px dashboard: todo/shopping completion persists, failed saves can retry, duplicate clicks are blocked, list pages stay synchronized and text navigation remains available`);
+    if (width < 760) {
+      await click('[title="Kalorientracker"]');
+      await waitFor("Boolean(document.querySelector('.nutrition-log-shell'))");
+      await evaluate("window.scrollTo(0, 350)");
+      await waitFor("window.scrollY >= 100");
+      const menuButton = ".mobile-app-bar .mobile-menu-button";
+      const menuRemainsReachable = `(() => {
+        const header = document.querySelector(".mobile-app-bar").getBoundingClientRect();
+        const button = document.querySelector("${menuButton}");
+        const bounds = button.getBoundingClientRect();
+        const target = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+        return Math.abs(header.top) < 1 && button.contains(target);
+      })()`;
+      assert.ok(await evaluate(menuRemainsReachable), "The pinned menu button stays reachable when the page scrolls");
+      await click(menuButton);
+      await waitFor("Boolean(document.querySelector('.sidebar.open'))");
+      assert.ok(await evaluate(`(() => {
+        const header = document.querySelector(".mobile-app-bar").getBoundingClientRect();
+        const drawer = document.querySelector(".sidebar.open").getBoundingClientRect();
+        return Math.abs(drawer.top - header.bottom) < 1;
+      })()`), "The drawer opens directly below the pinned bar");
+      assert.ok(await evaluate(menuRemainsReachable), "The menu button stays reachable when the drawer is open");
+      await click(menuButton);
+      await waitFor("!document.querySelector('.sidebar.open')");
+      console.log(`PASS ${width}px mobile navigation: menu stays reachable while scrolling and opens below the pinned app bar`);
+    }
   }
 } finally {
   if (held) await send("Fetch.continueRequest", held);

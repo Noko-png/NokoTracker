@@ -98,6 +98,10 @@ async function clickButton(scope, text) {
   await waitFor(`Boolean(${expression})`);
   await evaluate(`${expression}.click()`);
 }
+async function tap(x, y) {
+  await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
 async function withVirtualKeyboard(test) {
   // A phone keyboard reduces the visual viewport while the layout viewport can stay unchanged.
   const keyboardTop = 300;
@@ -136,10 +140,78 @@ async function chooseSuggestionWithKeyboard(scope, query, name, optionSelector =
       const rect = (${option}).getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     })()`);
-    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await tap(x, y);
     await waitFor(`!(${option})`);
   });
+}
+async function assertOverlayKeyboardSearch() {
+  const input = "document.querySelector('.shopping-add-form [role=combobox]')";
+  const results = "document.querySelector('.shopping-add-form [role=listbox]')";
+  const keyboardTop = 450;
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  try {
+    await waitFor("navigator.maxTouchPoints === 1");
+    await click('[title="Einkaufsliste"]');
+    await waitFor(`Boolean(${input})`);
+    await evaluate(`${input}.focus({ preventScroll: true })`);
+    await waitFor(`Boolean(${results})`);
+    await evaluate(`${input}.scrollIntoView({ block: "center" }); window.scrollBy(0, -90)`);
+    const fieldTopBeforeTyping = await evaluate(`${input}.getBoundingClientRect().top`);
+    assert.ok(fieldTopBeforeTyping >= keyboardTop, "The overlay must initially cover the shopping search field");
+    const viewportHeight = await evaluate("window.visualViewport.height");
+
+    // Cover the bottom of the screen without dispatching a viewport resize.
+    await evaluate(`(() => {
+      const keyboard = document.createElement("div");
+      keyboard.id = "test-keyboard-overlay";
+      keyboard.setAttribute("aria-hidden", "true");
+      keyboard.style.cssText = "position:fixed;inset:${keyboardTop}px 0 0;z-index:1000;background:#222";
+      document.body.append(keyboard);
+    })()`);
+    await send("Input.insertText", { text: "Scrolltest" });
+    await waitFor(`(() => {
+      const list = ${results};
+      const field = ${input}.getBoundingClientRect();
+      const header = document.querySelector(".mobile-app-bar").getBoundingClientRect();
+      return list?.querySelectorAll("[role=option]").length === 8
+        && field.top < ${fieldTopBeforeTyping}
+        && field.top >= header.bottom
+        && list.getBoundingClientRect().bottom <= ${keyboardTop}
+        && list.scrollHeight > list.clientHeight;
+    })()`);
+    assert.equal(await evaluate("window.visualViewport.height"), viewportHeight);
+
+    await evaluate(`${results}.scrollTop = ${results}.scrollHeight`);
+    const { x, y } = await evaluate(`(() => {
+      const result = Array.from(${results}.querySelectorAll("[role=option]"))
+        .find(option => option.querySelector("strong").textContent === "Scrolltest 8");
+      const rect = result.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      if (!result.contains(document.elementFromPoint(x, y))) throw new Error("Last suggestion is covered");
+      return { x, y };
+    })()`);
+    await tap(x, y);
+    await waitFor(`!(${results}) && ${input}.value === "Scrolltest 8"`);
+
+    await click('[title="Kalorientracker"]');
+    await click(".nutrition-hour-add");
+    const trackerInput = "document.querySelector('.nutrition-sheet-search input')";
+    const trackerResults = "document.querySelector('.nutrition-search-region .nutrition-pick-list')";
+    await waitFor(`document.activeElement === ${trackerInput}`);
+    await send("Input.insertText", { text: "Scrolltest" });
+    await waitFor(`(() => {
+      const field = ${trackerInput}.getBoundingClientRect();
+      const list = ${trackerResults};
+      return list.children.length === 8 && field.top >= 0
+        && list.getBoundingClientRect().bottom <= ${keyboardTop}
+        && list.scrollHeight > list.clientHeight;
+    })()`);
+    assert.equal(await evaluate("window.visualViewport.height"), viewportHeight);
+  } finally {
+    await evaluate('document.querySelector("#test-keyboard-overlay")?.remove()');
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
 }
 async function assertIngressKeyboardViewport() {
   const frame = "document.querySelector('#ingress-test-frame')";
@@ -918,6 +990,9 @@ try {
       console.log("PASS mobile search: keyboard leaves stock, shopping, recipe, and nutrition suggestions visible and clickable");
       await assertIngressKeyboardViewport();
       console.log("PASS mobile Ingress frame: suggestions use the parent window's visual viewport");
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: true });
+      await assertOverlayKeyboardSearch();
+      console.log("PASS mobile keyboard overlay: shopping and tracker suggestions stay above the keyboard without a viewport resize, including tap selection");
     }
   }
 } finally {
