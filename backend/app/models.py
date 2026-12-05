@@ -677,6 +677,7 @@ class TrainingSessionSet(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
+    alternative_exercise_name = Column(String(200), nullable=True)
     set_index = Column(Integer, default=1, nullable=False, index=True)
     weight_kg = Column(Float, default=0.0, nullable=False)
     reps = Column(Integer, default=1, nullable=False)

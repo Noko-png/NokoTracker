@@ -58,7 +58,12 @@ export function TrainingSpreadsheetView({ sessions }: {
           return (
             <tbody key={exercise.key}>
               <tr className="training-sheet-exercise">
-                <th className="training-sheet-label" scope="rowgroup">{exercise.name}</th>
+                <th className="training-sheet-label" scope="rowgroup">
+                  {exercise.name}
+                  {exercise.alternativeFor && (
+                    <small className="training-substitution">statt {exercise.alternativeFor}</small>
+                  )}
+                </th>
                 <td colSpan={valueColumns} />
               </tr>
               {exercise.rows.map((row) => (

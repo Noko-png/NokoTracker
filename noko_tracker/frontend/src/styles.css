@@ -1511,6 +1511,15 @@ button {
 .training-session-exercises h3 {
   margin: 0 0 4px;
   font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.training-substitution {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .training-session-set-list {
@@ -1722,6 +1731,15 @@ button {
   grid-row: 1;
 }
 
+.training-exercise-analysis > summary {
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.training-exercise-analysis[open] > summary {
+  margin-bottom: 12px;
+}
+
 .training-history-matrix {
   display: grid;
   gap: 8px;
@@ -1772,6 +1790,11 @@ button {
   line-height: 1.15;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.training-history-exercise:has(.training-substitution) > strong {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .training-history-exercise span,
@@ -1854,6 +1877,30 @@ button {
   color: var(--muted);
   font-size: 0.82rem;
   font-weight: 800;
+}
+
+.training-set-title.substituted {
+  display: grid;
+  gap: 2px;
+}
+
+.training-set-title.substituted strong,
+.training-set-title.substituted span {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.training-set-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.training-substitute-button {
+  min-height: 34px;
+  padding-inline: 8px;
+  white-space: nowrap;
 }
 
 .training-set-row {

@@ -61,6 +61,12 @@ def validate_session_sets(
             detail=f"Exercises do not belong to this plan: {', '.join(map(str, invalid_ids))}",
         )
 
+    alternatives: dict[int, str | None] = {}
+    for set_in in sets:
+        name = set_in.alternative_exercise_name
+        if alternatives.setdefault(set_in.exercise_id, name) != name:
+            raise HTTPException(422, "Wähle für alle Sätze derselben Planübung dieselbe Alternative.")
+
 
 def validate_calendar_link(
     db: Session,
@@ -337,6 +343,7 @@ def list_training_exercise_results(
             "trained_at": set_row.session.trained_at,
             "exercise_id": set_row.exercise_id,
             "exercise_name": set_row.exercise.name,
+            "alternative_exercise_name": set_row.alternative_exercise_name,
             "set_index": set_row.set_index,
             "weight_kg": set_row.weight_kg,
             "reps": set_row.reps,

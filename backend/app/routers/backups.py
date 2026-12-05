@@ -37,6 +37,7 @@ CALENDAR_OPTIONAL_COLUMNS = {
     "calendar_events": {"cycle_training_days", "cycle_rest_days", "training_plan_id", "ics_uid", "ics_source", "ics_timezone"},
     "training_sessions": {"calendar_event_id", "calendar_occurrence_start_at"},
 }
+TRAINING_ALTERNATIVE_COLUMN = "alternative_exercise_name"
 MAX_SQLITE_VALUE_BYTES = 12 * 1024 * 1024
 
 TRAINING_TABLES = {
@@ -81,6 +82,20 @@ def count_database_tables(
     return table_counts
 
 
+def validate_training_alternatives(connection: sqlite3.Connection) -> None:
+    for first, last, named, total in connection.execute("""
+        SELECT MIN(alternative_exercise_name COLLATE BINARY), MAX(alternative_exercise_name COLLATE BINARY),
+               COUNT(alternative_exercise_name), COUNT(*)
+        FROM training_session_sets
+        GROUP BY session_id, exercise_id
+    """):
+        if named and (
+            named != total or first != last or not isinstance(first, str)
+            or not 1 <= len(first) <= 200 or first != first.strip()
+        ):
+            raise ValueError("Die Sicherung enthält ungültige Alternativübungen.")
+
+
 def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
     try:
         connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
@@ -121,12 +136,16 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                     optional_columns |= FOOD_NUTRIENT_COLUMNS
                 if table.name == "product_units":
                     optional_columns |= UNIT_CONVERSION_COLUMNS
+                if table.name == "training_session_sets":
+                    optional_columns.add(TRAINING_ALTERNATIVE_COLUMN)
                 missing_columns = sorted(set(table.columns.keys()) - columns - optional_columns)
                 if missing_columns:
                     raise ValueError(
                         f"Die Datenbank ist nicht kompatibel. Fehlende Spalten in {table.name}: "
                         + ", ".join(missing_columns)
                     )
+                if table.name == "training_session_sets" and TRAINING_ALTERNATIVE_COLUMN in columns:
+                    validate_training_alternatives(connection)
                 if table.name == "product_units":
                     conversion_columns = [name if name in columns else "NULL" for name in (
                         "default_conversion_quantity", "default_conversion_unit",

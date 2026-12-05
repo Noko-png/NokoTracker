@@ -55,3 +55,25 @@ test("equal names in the same plan and duplicate set numbers retain distinct ent
   ]);
   assert.deepEqual(exercises.map((exercise) => exercise.totals), [[140, null], [200, 240]]);
 });
+
+test("substitution sets have separate rows and totals from planned exercises", () => {
+  const bench = { id: 1, name: "Bankdrücken", position: 0 };
+  const dumbbells = { id: 2, name: "Kurzhanteldrücken", position: 1 };
+  const original = session(1, "2026-11-03T12:00:00", 1, [
+    set(1, bench, 1, 50, 5),
+    set(2, dumbbells, 1, 22, 8),
+  ]);
+  const substituted = session(2, "2026-11-06T12:00:00", 1, [
+    { ...set(3, bench, 1, 16, 8), alternative_exercise_name: "Kurzhanteldrücken" },
+  ]);
+  const repeated = session(3, "2026-11-09T12:00:00", 1, [
+    { ...set(4, bench, 1, 18, 8), alternative_exercise_name: "kurzhanteldrücken" },
+  ]);
+
+  const { exercises } = buildTrainingSpreadsheet([repeated, original, substituted]);
+  assert.deepEqual(exercises.map(({ name, alternativeFor, totals }) => [name, alternativeFor, totals]), [
+    ["Bankdrücken", undefined, [250, null, null]],
+    ["Kurzhanteldrücken", undefined, [176, null, null]],
+    ["Kurzhanteldrücken", "Bankdrücken", [null, 128, 144]],
+  ]);
+});

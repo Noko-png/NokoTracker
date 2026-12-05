@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.54
+
+- Beim Loggen lässt sich eine Planübung für diese Einheit ersetzen. Der Trainingsplan und die Verknüpfung zum Kalendertermin bleiben bestehen.
+- Trainingsverlauf und Übungsauswertung zeigen, welche Übung ausgeführt wurde und welche sie ersetzt hat. Die Ergebnisse der Ersatzübung stehen getrennt von denen der Planübung.
+
 ## 3.1.53
 
 - Die mobile NokoTracker-Leiste mit Menüknopf bleibt beim Scrollen sichtbar.

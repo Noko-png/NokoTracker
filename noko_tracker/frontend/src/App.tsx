@@ -23,6 +23,7 @@ import { watchSearchViewport } from "./searchViewport";
 import { TrainingSchedulePanel, TrainingOccurrenceActions, TrainingPauseHistory, isTrainingOccurrenceCompleted } from "./TrainingSchedulePanel";
 import { TrainingSeriesPlans } from "./TrainingSeriesPlans";
 import { TrainingSpreadsheetView } from "./TrainingSpreadsheetView";
+import { normalizeTrainingExerciseName } from "./trainingSpreadsheet";
 import {
   formatFractionalQuantity,
   normalizeFractionalQuantityValue,
@@ -31,6 +32,7 @@ import {
 import {
   AlertTriangle,
   Apple,
+  ArrowLeftRight,
   BarChart3,
   CalendarDays,
   CalendarPlus,
@@ -55,6 +57,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   ScanBarcode,
@@ -486,6 +489,7 @@ type TrainingSessionForm = {
   plan_id: string;
   date: string;
   sets: TrainingSetForm[];
+  alternative_exercises?: Record<string, string>;
   calendar_event_id?: number | null;
   calendar_occurrence_start_at?: string | null;
 };
@@ -601,7 +605,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.53";
+const appVersion = "3.1.54";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -801,6 +805,13 @@ function createTrainingSessionFormForPlan(
         ),
       ) ?? [],
   };
+}
+
+function trainingAlternativeName(value: string | undefined, plannedName: string) {
+  const name = value?.trim();
+  return name && normalizeTrainingExerciseName(name) !== normalizeTrainingExerciseName(plannedName)
+    ? name
+    : null;
 }
 
 function createCalendarForm(date = getLocalDate()): CalendarForm {
@@ -1345,9 +1356,16 @@ function isStoredTrainingSessionForm(value: unknown): value is TrainingSessionFo
     return false;
   }
   const form = value as Partial<TrainingSessionForm>;
+  const alternatives = form.alternative_exercises;
   return (
     typeof form.plan_id === "string" &&
     typeof form.date === "string" &&
+    (alternatives === undefined ||
+      (typeof alternatives === "object" && alternatives !== null &&
+        !Array.isArray(alternatives) &&
+        Object.entries(alternatives).every(
+          ([id, name]) => /^[1-9]\d*$/.test(id) && typeof name === "string" && name.length <= 200,
+        ))) &&
     ((form.calendar_event_id == null && form.calendar_occurrence_start_at == null) ||
       (Number.isInteger(form.calendar_event_id) && Number(form.calendar_event_id) > 0 &&
         typeof form.calendar_occurrence_start_at === "string" &&
@@ -3844,26 +3862,36 @@ export default function App() {
       return;
     }
 
-    const exerciseSetCounts = new Map<number, number>();
-    const sets = trainingSessionForm.sets
-      .filter((set) => Number(set.exercise_id) > 0 && toNumber(set.reps, 0) > 0)
-      .map((set) => {
-        const exerciseId = Number(set.exercise_id);
-        const setIndex = (exerciseSetCounts.get(exerciseId) ?? 0) + 1;
-        exerciseSetCounts.set(exerciseId, setIndex);
-        return {
-          exercise_id: exerciseId,
-          set_index: setIndex,
-          weight_kg: Number.isFinite(set.weight_kg) ? set.weight_kg : 0,
-          reps: Math.trunc(toNumber(set.reps, 0)),
-          notes: optionalText(set.notes),
-        };
-      });
-
-    if (sets.length === 0) {
+    const enteredSets = trainingSessionForm.sets.filter(
+      (set) => Number(set.exercise_id) > 0 && Math.trunc(toNumber(set.reps, 0)) > 0,
+    );
+    if (enteredSets.length === 0) {
       setApiError("Bitte mindestens eine Uebung mit Wiederholungen erfassen.");
       return;
     }
+
+    const alternatives = trainingSessionForm.alternative_exercises ?? {};
+    if (enteredSets.some((set) => alternatives[set.exercise_id]?.trim() === "")) {
+      setApiError("Bitte einen Namen für die alternative Übung eingeben.");
+      return;
+    }
+
+    const plan = trainingPlans.find((item) => item.id === planId);
+    const exerciseSetCounts = new Map<number, number>();
+    const sets = enteredSets.map((set) => {
+      const exerciseId = Number(set.exercise_id);
+      const setIndex = (exerciseSetCounts.get(exerciseId) ?? 0) + 1;
+      exerciseSetCounts.set(exerciseId, setIndex);
+      const plannedName = plan?.exercises.find((exercise) => exercise.id === exerciseId)?.name ?? "";
+      return {
+        exercise_id: exerciseId,
+        alternative_exercise_name: trainingAlternativeName(alternatives[set.exercise_id], plannedName),
+        set_index: setIndex,
+        weight_kg: Number.isFinite(set.weight_kg) ? set.weight_kg : 0,
+        reps: Math.trunc(toNumber(set.reps, 0)),
+        notes: optionalText(set.notes),
+      };
+    });
 
     try {
       setApiError(null);
@@ -3876,7 +3904,6 @@ export default function App() {
         calendar_event_id: trainingSessionForm.calendar_event_id ?? null,
         calendar_occurrence_start_at: trainingSessionForm.calendar_occurrence_start_at ?? null,
       });
-      const plan = trainingPlans.find((item) => item.id === planId);
       setTrainingSessionForm(createTrainingSessionFormForPlan(plan));
       await loadData();
     } catch (error) {
@@ -5070,6 +5097,7 @@ function sortTrainingSessionsNewestFirst(sessions: TrainingSession[]) {
 type TrainingSessionSetGroup = {
   exerciseId: number;
   exerciseName: string;
+  alternativeName?: string | null;
   sets: TrainingSession["sets"];
 };
 
@@ -5084,6 +5112,7 @@ function groupTrainingSessionSets(session: TrainingSession): TrainingSessionSetG
       groups.set(exerciseId, {
         exerciseId,
         exerciseName: set.exercise.name,
+        alternativeName: set.alternative_exercise_name,
         sets: [set],
       });
     }
@@ -5103,7 +5132,10 @@ function TrainingSessionExercises({ session }: { session: TrainingSession }) {
       {session.notes && <p className="training-session-note">{session.notes}</p>}
       {groupTrainingSessionSets(session).map((group) => (
         <section key={group.exerciseId}>
-          <h3>{group.exerciseName}</h3>
+          <h3>{group.alternativeName || group.exerciseName}</h3>
+          {group.alternativeName && (
+            <small className="training-substitution">statt {group.exerciseName}</small>
+          )}
           <ul className="training-session-set-list">
             {group.sets.map((set) => (
               <li key={set.id}>
@@ -5132,6 +5164,7 @@ function TrainingSessionRow({
   const date = getLocalDate(new Date(session.trained_at));
   const dateLabel = formatDate(date);
   const planName = session.plan.name;
+  const hasAlternative = session.sets.some((set) => Boolean(set.alternative_exercise_name));
 
   return (
     <>
@@ -5141,13 +5174,16 @@ function TrainingSessionRow({
           <button
             aria-controls={expanded ? detailsId : undefined}
             aria-expanded={expanded}
-            aria-label={`Details für ${planName} am ${dateLabel}`}
+            aria-label={`Details für ${planName} am ${dateLabel}${hasAlternative ? ", mit Ersatzübung" : ""}`}
             className="training-session-toggle"
             onClick={() => setExpanded((open) => !open)}
             type="button"
           >
             <ChevronRight aria-hidden="true" size={16} />
-            <span>{planName}</span>
+            <span>
+              {planName}
+              {hasAlternative && <small className="training-substitution">Mit Ersatzübung</small>}
+            </span>
           </button>
         </td>
         <td className="training-session-count">{session.sets.length}</td>
@@ -5342,30 +5378,57 @@ type PreviousTrainingSetResult = {
   weightKg: number;
 };
 
-function previousTrainingSetKey(exerciseId: number, setIndex: number) {
-  return `${exerciseId}-${setIndex}`;
+function previousTrainingSetKey(
+  exerciseId: number,
+  setIndex: number,
+  alternativeName?: string | null,
+) {
+  return `${exerciseId}-${setIndex}-${normalizeTrainingExerciseName(alternativeName ?? "")}`;
 }
 
-function latestResultsForExercise(
-  sessions: TrainingSession[],
-  exerciseId: number,
-): TrainingExerciseHistoryResult[] {
-  return sortTrainingSessionsNewestFirst(sessions)
-    .flatMap((session) =>
-      [...session.sets]
-        .filter((set) => set.exercise_id === exerciseId)
-        .sort((first, second) => first.set_index - second.set_index || first.id - second.id)
-        .map((set) => ({
-          date: getLocalDate(new Date(session.trained_at)),
-          key: `${session.id}-${set.id}`,
-          notes: set.notes,
-          reps: set.reps,
-          setIndex: set.set_index,
-          volume: normalizeFractionalQuantityValue(set.weight_kg * set.reps),
-          weightKg: set.weight_kg,
-        })),
-    )
-    .slice(0, 5);
+type TrainingExerciseHistory = {
+  results: TrainingExerciseHistoryResult[];
+  alternatives: Map<string, { name: string; results: TrainingExerciseHistoryResult[] }>;
+};
+
+const trainingExerciseResultCount = 5;
+
+function collectTrainingExerciseHistory(sessions: TrainingSession[]) {
+  const histories = new Map<number, TrainingExerciseHistory>();
+  for (const session of sortTrainingSessionsNewestFirst(sessions)) {
+    const date = getLocalDate(new Date(session.trained_at));
+    const sets = [...session.sets].sort((first, second) => first.set_index - second.set_index || first.id - second.id);
+    for (const set of sets) {
+      let history = histories.get(set.exercise_id);
+      if (!history) {
+        history = { results: [], alternatives: new Map() };
+        histories.set(set.exercise_id, history);
+      }
+
+      let results = history.results;
+      if (set.alternative_exercise_name) {
+        const key = normalizeTrainingExerciseName(set.alternative_exercise_name);
+        let alternative = history.alternatives.get(key);
+        if (!alternative) {
+          alternative = { name: set.alternative_exercise_name, results: [] };
+          history.alternatives.set(key, alternative);
+        }
+        results = alternative.results;
+      }
+      if (results.length >= trainingExerciseResultCount) continue;
+
+      results.push({
+        date,
+        key: `${session.id}-${set.id}`,
+        notes: set.notes,
+        reps: set.reps,
+        setIndex: set.set_index,
+        volume: normalizeFractionalQuantityValue(set.weight_kg * set.reps),
+        weightKg: set.weight_kg,
+      });
+    }
+  }
+  return histories;
 }
 
 function TrainingExerciseHistoryMatrix({
@@ -5375,39 +5438,53 @@ function TrainingExerciseHistoryMatrix({
   plans: TrainingPlan[];
   sessions: TrainingSession[];
 }) {
-  const rows = useMemo(
-    () =>
-      plans.flatMap((plan) =>
-        plan.exercises.map((exercise) => ({
-          exercise,
-          plan,
-          results: latestResultsForExercise(sessions, exercise.id),
-        })),
-      ),
-    [plans, sessions],
-  );
+  const rows = useMemo(() => {
+    const histories = collectTrainingExerciseHistory(sessions);
+    return plans.flatMap((plan) =>
+      plan.exercises.flatMap((exercise) => {
+        const history = histories.get(exercise.id);
+        const alternatives = [...(history?.alternatives ?? [])];
+        const latestAlternative = alternatives[0]?.[1].name;
+        return [
+          {
+            key: String(exercise.id),
+            name: exercise.name,
+            planName: plan.name,
+            substitution: latestAlternative ? `Letzter Tausch: ${latestAlternative}` : "",
+            results: history?.results ?? [],
+          },
+          ...alternatives.map(([key, alternative]) => ({
+            key: `${exercise.id}:${key}`,
+            name: alternative.name,
+            planName: plan.name,
+            substitution: `statt ${exercise.name}`,
+            results: alternative.results,
+          })),
+        ];
+      }),
+    );
+  }, [plans, sessions]);
 
   if (rows.length === 0) {
-    return <EmptyState label="Noch keine Uebungen fuer Ergebniszeilen" />;
+    return <EmptyState label="Noch keine Übungen verfügbar" />;
   }
 
   return (
     <div className="training-history-matrix">
       <div className="training-history-head" aria-hidden="true">
-        <span>Uebung</span>
-        <span>1</span>
-        <span>2</span>
-        <span>3</span>
-        <span>4</span>
-        <span>5</span>
+        <span>Übung</span>
+        {Array.from({ length: trainingExerciseResultCount }, (_, index) => (
+          <span key={index}>{index + 1}</span>
+        ))}
       </div>
-      {rows.map(({ exercise, plan, results }) => (
-        <article className="training-history-row" key={exercise.id}>
+      {rows.map(({ key, name, planName, substitution, results }) => (
+        <article className="training-history-row" key={key}>
           <div className="training-history-exercise">
-            <strong>{exercise.name}</strong>
-            <span>{plan.name}</span>
+            <strong title={name}>{name}</strong>
+            <span>{planName}</span>
+            {substitution && <small className="training-substitution">{substitution}</small>}
           </div>
-          {Array.from({ length: 5 }, (_, index) => {
+          {Array.from({ length: trainingExerciseResultCount }, (_, index) => {
             const result = results[index] ?? null;
             return result ? (
               <div className="training-history-result" key={result.key}>
@@ -5691,7 +5768,7 @@ function TrainingPage({
       for (const set of [...session.sets].sort(
         (first, second) => first.set_index - second.set_index || first.id - second.id,
       )) {
-        const key = previousTrainingSetKey(set.exercise_id, set.set_index);
+        const key = previousTrainingSetKey(set.exercise_id, set.set_index, set.alternative_exercise_name);
         if (!results.has(key)) {
           results.set(key, {
             date: getLocalDate(new Date(session.trained_at)),
@@ -5721,6 +5798,16 @@ function TrainingPage({
         setIndex === index ? { ...set, ...patch } : set,
       ),
     });
+  }
+
+  function setExerciseAlternative(exerciseId: number, value?: string) {
+    const alternatives = { ...sessionForm.alternative_exercises };
+    if (value === undefined) {
+      delete alternatives[String(exerciseId)];
+    } else {
+      alternatives[String(exerciseId)] = value;
+    }
+    onSessionFormChange({ ...sessionForm, alternative_exercises: alternatives });
   }
 
   function addSetForExercise(exercise: TrainingExercise) {
@@ -5818,25 +5905,50 @@ function TrainingPage({
                   <EmptyState label="Dieser Plan hat noch keine Uebungen" />
                 ) : (
                   selectedPlan.exercises.map((exercise) => {
+                    const alternative = sessionForm.alternative_exercises?.[String(exercise.id)];
+                    const alternativeName = trainingAlternativeName(alternative, exercise.name);
+                    const editingAlternative = alternative !== undefined;
                     const rows = sessionForm.sets
                       .map((set, index) => ({ set, index }))
                       .filter(({ set }) => Number(set.exercise_id) === exercise.id);
                     return (
                       <article className="training-set-group" key={exercise.id}>
                         <div className="training-set-head">
-                          <div className="training-set-title">
-                            <strong>{exercise.name}</strong>
-                            {exercise.notes && <span>{exercise.notes}</span>}
+                          <div className={`training-set-title${alternativeName ? " substituted" : ""}`}>
+                            <strong>{alternativeName ?? exercise.name}</strong>
+                            {alternativeName && <span>statt {exercise.name}</span>}
+                            {!alternativeName && exercise.notes && <span>{exercise.notes}</span>}
                           </div>
-                          <button
-                            className="icon-button"
-                            onClick={() => addSetForExercise(exercise)}
-                            title="Satz hinzufuegen"
-                            type="button"
-                          >
-                            <Plus size={16} />
-                          </button>
+                          <div className="training-set-actions">
+                            <button
+                              className="button secondary training-substitute-button"
+                              onClick={() => setExerciseAlternative(exercise.id, editingAlternative ? undefined : "")}
+                              title={editingAlternative ? "Planübung übernehmen" : "Übung tauschen"}
+                              type="button"
+                            >
+                              {editingAlternative ? <RotateCcw size={15} /> : <ArrowLeftRight size={15} />}
+                              {editingAlternative ? "Planübung" : "Tauschen"}
+                            </button>
+                            <button
+                              className="icon-button"
+                              onClick={() => addSetForExercise(exercise)}
+                              title="Satz hinzufuegen"
+                              type="button"
+                            >
+                              <Plus size={16} />
+                            </button>
+                          </div>
                         </div>
+                        {editingAlternative && (
+                          <TextInput
+                            label="Alternative Übung"
+                            maxLength={200}
+                            onChange={(name) => setExerciseAlternative(exercise.id, name)}
+                            required
+                            title="Gilt für alle Sätze dieser Übung in dieser Einheit"
+                            value={alternative}
+                          />
+                        )}
                         {rows.length === 0 ? (
                           <button
                             className="button secondary"
@@ -5856,6 +5968,7 @@ function TrainingPage({
                               previousTrainingSetKey(
                                 exercise.id,
                                 Math.trunc(toNumber(set.set_index, index + 1)),
+                                alternativeName,
                               ),
                             );
                             const previousDate = previousSet
@@ -5978,6 +6091,10 @@ function TrainingPage({
           </Panel>
 
           <TrainingHistoryPanel key={userId} onDeleteSession={onDeleteSession} plans={plans} sessions={sortedSessions} />
+          <details className="panel training-exercise-analysis">
+            <summary>Übungsauswertung</summary>
+            <TrainingExerciseHistoryMatrix plans={plans} sessions={sortedSessions} />
+          </details>
         </div>
 
       </section>

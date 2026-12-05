@@ -470,6 +470,7 @@ class BackupTest(unittest.TestCase):
 
     def test_legacy_single_plan_backup_preserves_training_calendar_and_rest_days(self):
         source = self.source_with_training_calendar()
+        self.execute(source, "UPDATE training_session_sets SET alternative_exercise_name='Beinpresse'")
         expected = self.table_rows(source)
         self.execute(source, "DROP TABLE calendar_event_training_plans")
         self.upload(source.read_bytes())
@@ -477,7 +478,10 @@ class BackupTest(unittest.TestCase):
 
     def test_training_calendar_partial_import_remaps_entire_linked_history(self):
         source = self.source_with_training_calendar()
-        self.execute(source, "DROP TABLE calendar_event_training_plans")
+        self.execute(source, """
+            DROP TABLE calendar_event_training_plans;
+            UPDATE training_session_sets SET alternative_exercise_name='Beinpresse';
+        """)
         self.seed_all_tables(self.engine)
         self.upload(source.read_bytes(), mode="selected", groups='["training","calendar"]')
         with Session(self.engine) as db:
@@ -495,6 +499,21 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(shift.occurrence_start_at, datetime(2026, 10, 29, 6))
             self.assertEqual((event.cycle_training_days, event.cycle_rest_days), (2, 1))
             self.assertEqual(len(plan.exercises), 1)
+            self.assertEqual(session.sets[0].alternative_exercise_name, "Beinpresse")
+
+    def test_conflicting_training_alternatives_leave_target_unchanged(self):
+        source = self.source_with_data()
+        self.execute(source, """
+            INSERT INTO training_session_sets
+                (session_id, exercise_id, set_index, weight_kg, reps, alternative_exercise_name, created_at, updated_at)
+            SELECT session_id, exercise_id, 2, weight_kg, reps, 'Beinpresse', created_at, updated_at
+            FROM training_session_sets WHERE id=1;
+        """)
+        before = self.target.read_bytes()
+        with self.assertRaises(HTTPException) as error:
+            self.upload(source.read_bytes())
+        self.assertEqual(error.exception.status_code, 422)
+        self.assertEqual(self.target.read_bytes(), before)
 
     def test_training_rotation_import_preserves_order_and_repeated_plans(self):
         source = self.source_with_training_rotation()
@@ -562,6 +581,7 @@ class BackupTest(unittest.TestCase):
     def test_older_calendar_backup_restores_without_training_links_or_pauses(self):
         source = self.source_with_data()
         with closing(sqlite3.connect(source)) as connection:
+            connection.execute("ALTER TABLE training_session_sets DROP COLUMN alternative_exercise_name")
             for table in backups.CALENDAR_OPTIONAL_TABLES:
                 connection.execute(f'DROP TABLE "{table}"')
             for table, omitted in backups.CALENDAR_OPTIONAL_COLUMNS.items():
@@ -583,6 +603,7 @@ class BackupTest(unittest.TestCase):
                     self.assertIsNone(event.training_plan_id)
                     self.assertIsNone(session.calendar_event_id)
                     self.assertIsNone(session.calendar_occurrence_start_at)
+                    self.assertIsNone(session.sets[0].alternative_exercise_name)
                     self.assertEqual(db.query(models.CalendarEventShift).count(), 0)
 
     def test_calendar_backup_preserves_ics_source_and_timezone(self):

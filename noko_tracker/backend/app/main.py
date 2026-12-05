@@ -177,6 +177,19 @@ def migrate_sqlite_calendar_schema() -> None:
 migrate_sqlite_calendar_schema()
 
 
+def migrate_sqlite_training_schema() -> None:
+    if not DATABASE_URL.startswith("sqlite"):
+        return
+
+    columns = {column["name"] for column in inspect(engine).get_columns("training_session_sets")}
+    if "alternative_exercise_name" not in columns:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE training_session_sets ADD COLUMN alternative_exercise_name VARCHAR(200)"))
+
+
+migrate_sqlite_training_schema()
+
+
 def migrate_sqlite_recipe_schema() -> None:
     if not DATABASE_URL.startswith("sqlite"):
         return
@@ -948,7 +961,7 @@ ensure_default_user()
 app = FastAPI(
     title="Heim-ERP Backend",
     description="Backend API fuer ein privates Heim-ERP mit Kalender, Vorrat, Rezepten, Mahlzeiten und Einkaufsliste.",
-    version="3.1.53",
+    version="3.1.54",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,

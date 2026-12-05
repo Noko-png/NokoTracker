@@ -81,12 +81,12 @@ async function clickText(scope, label) {
   await waitFor(`!!(${expression})`);
   await evaluate(`${expression}.click()`);
 }
-function field(scope, label) {
-  return `Array.from(document.querySelectorAll(${JSON.stringify(`${scope} label`)})).find(el => el.querySelector('span')?.textContent === ${JSON.stringify(label)}).querySelector('input, select')`;
+function field(scope, label, index = 0) {
+  return `Array.from(document.querySelectorAll(${JSON.stringify(`${scope} label`)})).filter(el => el.querySelector('span')?.textContent === ${JSON.stringify(label)})[${index}]?.querySelector('input, select')`;
 }
-async function fill(scope, label, value) {
+async function fill(scope, label, value, index = 0) {
   await evaluate(`(() => {
-    const input = ${field(scope, label)};
+    const input = ${field(scope, label, index)};
     const prototype = input.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(prototype, 'value').set.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -210,11 +210,37 @@ try {
 
     await clickText(".training-upcoming-item:nth-child(2)", "Training starten");
     await waitFor("!!document.querySelector('.training-calendar-link')");
-    assert.equal(await evaluate(`${field("form.training-session-form", "Trainingsplan")}.value`), String(planB.id));
-    assert.equal(await evaluate(`${field("form.training-session-form", "Datum")}.value`), dateAfter(2));
-    assert.equal(await evaluate("document.querySelector('.training-set-title strong').textContent"), planB.exercises[0].name);
-    await fill("form.training-session-form", "Wdh.", "8");
-    await clickText("form.training-session-form", "Einheit speichern");
+    const sessionForm = "form.training-session-form";
+    const exerciseGroup = sessionForm + " .training-set-group";
+    const plannedExercise = planB.exercises[0];
+    const alternative = "Kurzhanteldrücken";
+    const alternativeField = field(exerciseGroup, "Alternative Übung");
+    assert.equal(await evaluate(`${field(sessionForm, "Trainingsplan")}.value`), String(planB.id));
+    assert.equal(await evaluate(`${field(sessionForm, "Datum")}.value`), dateAfter(2));
+    assert.equal(await evaluate("document.querySelector('.training-set-title strong').textContent"), plannedExercise.name);
+    await click(`${exerciseGroup} button[title="Übung tauschen"]`);
+    await waitFor(`!!(${alternativeField})`);
+    await fill(exerciseGroup, "Alternative Übung", alternative);
+    await click(`${exerciseGroup} button[title="Planübung übernehmen"]`);
+    await waitFor(`!(${alternativeField})`);
+    assert.equal(await evaluate("document.querySelector('.training-set-title strong').textContent"), plannedExercise.name);
+
+    await click(`${exerciseGroup} button[title="Übung tauschen"]`);
+    await waitFor(`!!(${alternativeField})`);
+    await fill(exerciseGroup, "Alternative Übung", alternative);
+    await fill(sessionForm, "kg", "42.5");
+    await fill(sessionForm, "Wdh.", "8");
+    await fill(sessionForm, "kg", "45", 1);
+    await fill(sessionForm, "Wdh.", "6", 1);
+
+    await send("Page.reload");
+    await waitFor("!!document.querySelector('.dashboard-clean-page') && document.body?.innerText.includes('Kalendertest')", 120000);
+    await clickText(".nav-list", "Training");
+    await waitFor(`!!document.querySelector('.training-calendar-link') && (${alternativeField})?.value === ${JSON.stringify(alternative)}`);
+    assert.equal(await evaluate(`${field(sessionForm, "Datum")}.value`), dateAfter(2));
+    assert.equal(await evaluate(`${field(sessionForm, "kg")}.value`), "42.5");
+    assert.equal(await evaluate(`${field(sessionForm, "Wdh.", 1)}.value`), "6");
+    await clickText(sessionForm, "Einheit speichern");
     await waitFor("!document.querySelector('.training-calendar-link')");
     await scheduleIsReady([[1, planA], [4, planA], [5, planB], [7, planA]]);
     const sessions = await request("/training/sessions");
@@ -222,8 +248,26 @@ try {
     assert.equal(sessions[0].calendar_event_id, event.id);
     assert.equal(sessions[0].calendar_occurrence_start_at, `${dateAfter(2)}T18:00:00`);
     assert.equal(sessions[0].plan_id, planB.id);
-    assert.equal(sessions[0].sets[0].reps, 8);
-    assert.equal(sessions[0].sets[0].exercise_id, planB.exercises[0].id);
+    assert.deepEqual(sessions[0].sets.map((set) => [
+      set.exercise_id, set.alternative_exercise_name, set.weight_kg, set.reps,
+    ]), [
+      [plannedExercise.id, alternative, 42.5, 8],
+      [plannedExercise.id, alternative, 45, 6],
+    ]);
+    const unchangedPlan = (await request("/training/plans?user_id=1")).find((plan) => plan.id === planB.id);
+    assert.deepEqual(unchangedPlan, planB, "Logging an alternative does not modify the training plan");
+    const savedCard = "document.querySelector('.training-history-panel .training-history-session')";
+    await waitFor(`${savedCard}?.textContent.includes(${JSON.stringify(alternative)})`);
+    assert.match(await evaluate(`${savedCard}.textContent`), /Kurzhanteldrücken.*statt Bankdrücken.*42,5 kg.*8 Wdh\..*45 kg.*6 Wdh\./);
+
+    await click(".training-exercise-analysis > summary");
+    const exerciseResult = (name) => `Array.from(document.querySelectorAll('.training-exercise-analysis .training-history-row'))
+      .find(row => row.querySelector('.training-history-exercise strong')?.textContent === ${JSON.stringify(name)})`;
+    await waitFor(`!!(${exerciseResult(alternative)})`);
+    assert.match(await evaluate(`(${exerciseResult(alternative)}).textContent`), /statt Bankdrücken.*42,5 kg x 8.*45 kg x 6/);
+    const plannedResult = await evaluate(`(${exerciseResult(plannedExercise.name)}).textContent`);
+    assert.match(plannedResult, /Letzter Tausch: Kurzhanteldrücken/);
+    assert.doesNotMatch(plannedResult, /42,5 kg|45 kg/);
 
     await clickText(".nav-list", "Kalender");
     await clickText(".calendar-view-switch", "Tag");
@@ -300,21 +344,23 @@ try {
       + "const dataRows = (scope, selector) => Array.from(scope.querySelectorAll(selector), row => Array.from(row.querySelectorAll('td'), cell => cell.textContent.trim()));"
       + "return Array.from(table.querySelectorAll('.training-sheet-exercise'), row => ({ name: row.querySelector('th').textContent.trim(),"
       + "sets: dataRows(row.parentElement, '.training-sheet-set'), totals: dataRows(row.parentElement, '.training-sheet-total')[0] })); })()");
-    assert.deepEqual(spreadsheet, [
-      {
-        name: planA.exercises[0].name,
-        sets: [
-          ["67,5", "11", "742,5", "65", "9", "585", "—", "—", "—"],
-          ["—", "—", "—", "70", "4", "280", "—", "—", "—"],
-        ],
-        totals: ["742,5", "865", "—"],
-      },
-      {
-        name: planB.exercises[0].name,
-        sets: [["—", "—", "—", "—", "—", "—", "0", "8", "0"]],
-        totals: ["—", "—", "0"],
-      },
+    assert.deepEqual(spreadsheet.find((row) => row.name === planA.exercises[0].name), {
+      name: planA.exercises[0].name,
+      sets: [
+        ["67,5", "11", "742,5", "65", "9", "585", "—", "—", "—"],
+        ["—", "—", "—", "70", "4", "280", "—", "—", "—"],
+      ],
+      totals: ["742,5", "865", "—"],
+    });
+    const alternativeRow = spreadsheet.find((row) => row.name.includes(alternative));
+    assert.match(alternativeRow?.name ?? "", /statt Bankdrücken/);
+    assert.deepEqual(alternativeRow?.sets, [
+      ["—", "—", "—", "—", "—", "—", "42,5", "8", "340"],
+      ["—", "—", "—", "—", "—", "—", "45", "6", "270"],
     ]);
+    assert.deepEqual(alternativeRow?.totals, ["—", "—", "610"]);
+    assert.ok(spreadsheet.filter((row) => row !== alternativeRow && row.name.includes(plannedExercise.name))
+      .every((row) => row.sets.flat().every((value) => value === "—")));
     const scroll = "document.querySelector('" + sheetScroll + "')";
     assert.ok(await evaluate(scroll + ".getBoundingClientRect().right <= " + (width + 1)));
     assert.ok(await evaluate("document.documentElement.scrollWidth <= " + (width + 1)));
@@ -342,7 +388,7 @@ try {
     await waitFor("!(" + cardDates + ").includes(" + JSON.stringify(archiveDate) + ")");
     assert.equal((await request("/training/sessions")).length, 6);
     assert.deepEqual(browserErrors, []);
-    console.log("PASS " + width + "px: training calendar, direct card and table history, plan and period filters");
+    console.log("PASS " + width + "px: training calendar, exercise substitution with draft restore, exercise analysis, card and table history, plan and period filters");
     await send("Page.navigate", { url: "about:blank" });
   }
 } finally {

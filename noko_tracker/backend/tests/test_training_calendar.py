@@ -4,6 +4,7 @@ import sys
 from datetime import datetime
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
@@ -163,6 +164,66 @@ class TrainingCalendarTest(unittest.TestCase):
         self.assertIsNone(logged.calendar_event_id)
         self.assertIsNone(logged.calendar_occurrence_start_at)
 
+    def test_alternative_is_saved_for_one_session_and_shown_in_exercise_results(self):
+        exercise = self.plan.exercises[0]
+        sets = [
+            schemas.TrainingSessionSetCreate(
+                exercise_id=exercise.id,
+                alternative_exercise_name="  Beinpresse  ",
+                set_index=index,
+                weight_kg=72.5,
+                reps=8,
+            )
+            for index in (1, 2)
+        ]
+        substituted = self.log(9, sets=sets)
+        original = self.log(10)
+        sessions = training.list_training_sessions(
+            user_id=self.user_id, plan_id=self.plan.id, skip=0, limit=500, db=self.db,
+        )
+        self.assertEqual([session.id for session in sessions], [original.id, substituted.id])
+        self.assertEqual(self.plan.exercises[0].name, "Kniebeuge")
+        self.assertIsNone(schemas.TrainingSessionRead.model_validate(sessions[0]).sets[0].alternative_exercise_name)
+        self.assertEqual(
+            [row.alternative_exercise_name for row in schemas.TrainingSessionRead.model_validate(sessions[1]).sets],
+            ["Beinpresse", "Beinpresse"],
+        )
+        results = training.list_training_exercise_results(
+            exercise.id, sort="date-desc", user_id=self.user_id, limit=500, db=self.db,
+        )
+        self.assertEqual(
+            [(row["exercise_name"], row["alternative_exercise_name"], row["weight_kg"]) for row in results],
+            [("Kniebeuge", None, 60), ("Kniebeuge", "Beinpresse", 72.5), ("Kniebeuge", "Beinpresse", 72.5)],
+        )
+
+    def test_alternative_must_match_across_sets_and_invalid_update_keeps_original(self):
+        exercise_id = self.plan.exercises[0].id
+        alternative = schemas.TrainingSessionSetCreate(
+            exercise_id=exercise_id, alternative_exercise_name="Beinpresse", reps=8,
+        )
+        regular = schemas.TrainingSessionSetCreate(
+            exercise_id=exercise_id, alternative_exercise_name="  ", set_index=2, reps=8,
+        )
+        self.assertIsNone(regular.alternative_exercise_name)
+        with self.assertRaises(ValidationError):
+            schemas.TrainingSessionSetCreate(exercise_id=exercise_id, alternative_exercise_name="a" * 201, reps=8)
+        with self.assertRaises(HTTPException) as create_error:
+            self.log(9, sets=[alternative, regular])
+        self.assertEqual(create_error.exception.status_code, 422)
+        logged = self.log(9, sets=[alternative])
+        with self.assertRaises(HTTPException) as update_error:
+            training.update_training_session(
+                logged.id, schemas.TrainingSessionUpdate(notes="Unerwartet", sets=[alternative, regular]), self.db,
+            )
+        self.assertEqual(update_error.exception.status_code, 422)
+        self.assertIsNone(logged.notes)
+        self.assertEqual([row.alternative_exercise_name for row in logged.sets], ["Beinpresse"])
+        updated = training.update_training_session(
+            logged.id, schemas.TrainingSessionUpdate(sets=[regular]), self.db,
+        )
+        self.assertIsNone(updated.sets[0].alternative_exercise_name)
+        self.assertEqual(updated.calendar_event_id, self.entry.id)
+
     def test_schedule_edits_blocked_after_pauses_but_title_edit_allowed(self):
         self.skip(10)
         with self.assertRaises(HTTPException):
@@ -306,13 +367,22 @@ with database.engine.begin() as connection:
     connection.exec_driver_sql("""CREATE TABLE training_sessions (
         id INTEGER PRIMARY KEY, trained_at DATETIME NOT NULL, notes TEXT,
         user_id INTEGER, plan_id INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)""")
-from app.main import migrate_sqlite_calendar_schema
+    connection.exec_driver_sql("""CREATE TABLE training_session_sets (
+        id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, exercise_id INTEGER NOT NULL,
+        set_index INTEGER NOT NULL, weight_kg FLOAT NOT NULL, reps INTEGER NOT NULL, notes TEXT,
+        created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)""")
+    connection.exec_driver_sql("""INSERT INTO training_session_sets
+        VALUES (1,1,1,1,40,9,NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""")
+from app.main import migrate_sqlite_calendar_schema, migrate_sqlite_training_schema
 from app import models, schemas
 migrate_sqlite_calendar_schema()
+migrate_sqlite_training_schema()
 with database.SessionLocal() as db:
     entry = db.query(models.CalendarEvent).one()
     assert (entry.title, entry.cycle_training_days, entry.cycle_rest_days, entry.training_plan_id) == ('Alt',2,1,None)
     assert schemas.CalendarEventRead.model_validate(entry).shifts == []
+    set_row = db.query(models.TrainingSessionSet).one()
+    assert (set_row.weight_kg, set_row.reps, set_row.alternative_exercise_name) == (40,9,None)
 inspector = inspect(database.engine)
 assert 'calendar_event_shifts' in inspector.get_table_names()
 assert 'calendar_event_training_plans' in inspector.get_table_names()

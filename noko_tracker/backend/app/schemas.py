@@ -3,7 +3,7 @@ import re
 from datetime import date, datetime
 from typing import Annotated, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 
 SIMPLE_FRACTION_RE = re.compile(
@@ -1144,8 +1144,22 @@ class TrainingPlanRead(TrainingPlanBase, ORMBase):
     exercises: list[TrainingExerciseRead] = Field(default_factory=list)
 
 
+def normalize_alternative_exercise_name(value):
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+TrainingAlternativeExerciseName = Annotated[
+    Optional[str],
+    Field(max_length=200),
+    BeforeValidator(normalize_alternative_exercise_name),
+]
+
+
 class TrainingSessionSetBase(BaseModel):
     exercise_id: int
+    alternative_exercise_name: TrainingAlternativeExerciseName = None
     set_index: int = Field(1, ge=1)
     weight_kg: float = Field(0.0, ge=0)
     reps: int = Field(..., ge=1)
@@ -1163,6 +1177,7 @@ class TrainingSessionSetCreate(TrainingSessionSetBase):
 
 class TrainingSessionSetUpdate(BaseModel):
     exercise_id: Optional[int] = None
+    alternative_exercise_name: TrainingAlternativeExerciseName = None
     set_index: Optional[int] = Field(None, ge=1)
     weight_kg: Optional[float] = Field(None, ge=0)
     reps: Optional[int] = Field(None, ge=1)
@@ -1222,6 +1237,7 @@ class TrainingExerciseResultRead(BaseModel):
     trained_at: datetime
     exercise_id: int
     exercise_name: str
+    alternative_exercise_name: TrainingAlternativeExerciseName = None
     set_index: int
     weight_kg: float
     reps: int
