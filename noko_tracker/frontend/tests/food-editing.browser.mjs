@@ -321,7 +321,7 @@ try {
       name: "A Testlebensmittel", brand: "Testmarke", product_unit_id: unit.id,
       product_group_id: group.id, purchase_date: "2026-10-20", expiry_days: 7,
       conversions: [{ unit: "Packung", quantity: 500 }],
-      calories_per_100g: 120, protein_per_100g: 5, fat_per_100g: 2, carbs_per_100g: 20,
+      calories_per_100g: 120.6, protein_per_100g: 5, fat_per_100g: 2, carbs_per_100g: 20,
     });
     await request("/foods", "POST", { name: "Z Belegt", brand: "Testmarke" });
     const stock = await request("/inventory", "POST", {
@@ -339,6 +339,7 @@ try {
     await evaluate("Array.from(document.querySelectorAll('.sidebar-master-option')).find(el => el.textContent.trim() === 'Lebensmittel').click()");
     await click('[title="Lebensmittel bearbeiten"]');
     assert.equal(await readField(foodForm, caffeineLabel), "");
+    assert.equal(await readField(foodForm, 'Kalorien / 100g'), '120.6');
     await fill(foodForm, fiberLabel, "2.75");
     await fill(foodForm, sugarLabel, "8.5");
     await fill(foodForm, caffeineLabel, "32.5");
@@ -354,6 +355,7 @@ try {
     await click(`${foodForm} button[type=submit]`);
     await waitFor(`!document.querySelector('${foodForm}')`);
     const updatedFood = await request(`/foods/${food.id}`);
+    assert.equal(updatedFood.calories_per_100g, 120.6);
     assert.equal(updatedFood.expiry_days, 14);
     assert.equal(updatedFood.purchase_date, "2026-10-25");
     assert.equal(updatedFood.conversions[0].quantity, 500);
@@ -420,7 +422,8 @@ try {
     await waitFor(`(${field(stockForm, 'Einheit')}).value === 'g'`);
     assert.equal(await evaluate(`(${field(stockForm, 'Einheit')}).disabled`), false);
     await assertStockFoodRestrictions();
-    assert.equal(await evaluate(`document.querySelector('${stockForm}').textContent.includes('120 kcal')`), true);
+    assert.equal(await evaluate(`Array.from(document.querySelectorAll('${stockForm} .shopping-inventory-summary span'))
+      .find(label => label.textContent === 'Kalorien / 100 g').nextElementSibling.textContent`), '121 kcal');
     await fill(stockForm, 'Lebensmittel', '');
     await waitFor(`(${field(stockForm, 'Einheit')}).disabled`);
     await assertStockFoodRestrictions([]);
@@ -440,7 +443,7 @@ try {
     assert.equal(stored.id, stock.id);
     assert.equal(stored.unit, 'g');
     assert.equal(stored.quantity, 2.1);
-    assert.equal(stored.calories_per_100g, 120);
+    assert.equal(stored.calories_per_100g, 120.6);
     assert.equal(stored.protein_per_100g, 5);
     assert.equal(stored.fat_per_100g, 2);
     assert.equal(stored.carbs_per_100g, 20);
@@ -812,6 +815,8 @@ try {
     const macroCards = "Array.from(document.querySelectorAll('.recipe-builder-nutrition-card > span'), el => el.textContent.trim())";
     const servingInput = "document.querySelector('input[aria-label=Portionsanzahl]')";
     await waitFor(`${macroCards}[0] === '160 kcal pro Portion'`);
+    await setInputValue(servingInput, '6');
+    assert.deepEqual(await evaluate(macroCards), ['27 kcal pro Portion', '2 g pro Portion', '0,7 g pro Portion', '2,7 g pro Portion']);
     await setInputValue(servingInput, '2');
     assert.deepEqual(await evaluate(macroCards), ['80 kcal pro Portion', '6 g pro Portion', '2 g pro Portion', '8 g pro Portion']);
     await setInputValue("document.querySelector('input[aria-label=Rezeptname]')", 'Tomaten als Testgericht');

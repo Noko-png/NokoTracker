@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.59
+
+- Kalorien werden im Dashboard, im Bestand, bei Gerichten und im Kalorientracker auf ganze kcal gerundet angezeigt.
+
 ## 3.1.58
 
 - Ältere Datenbanksicherungen ohne Prioritätsspalte lassen sich importieren. Fehlende Prioritäten für Produktgruppen und Einkaufsartikel werden auf 0 gesetzt.

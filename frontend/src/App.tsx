@@ -613,7 +613,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.58";
+const appVersion = "3.1.59";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -1068,6 +1068,10 @@ function formatNumber(value: number, maximumFractionDigits = 1) {
   return new Intl.NumberFormat("de-DE", {
     maximumFractionDigits,
   }).format(value);
+}
+
+function formatMacroAmount(value: number, macro: keyof MacroValues) {
+  return formatNumber(value, macro === "calories" ? 0 : 1);
 }
 
 function formatSignedWeight(value: number) {
@@ -1542,7 +1546,7 @@ const inventoryColumnDefinitions: InventoryColumnDefinition[] = [
   {
     key: "calories",
     label: "kcal / 100g",
-    render: (item) => `${formatNumber(item.calories_per_100g)} kcal`,
+    render: (item) => `${formatNumber(item.calories_per_100g, 0)} kcal`,
   },
   {
     key: "protein",
@@ -4907,7 +4911,7 @@ function DashboardPage({
             <div>
               <span>{macro.label}</span>
               <strong>
-                {formatNumber(nutrition.totals[macro.key])}
+                {formatMacroAmount(nutrition.totals[macro.key], macro.key)}
                 <small>{macro.unit}</small>
               </strong>
             </div>
@@ -4920,7 +4924,7 @@ function DashboardPage({
               />
             </div>
             <em>
-              {formatNumber(nutrition.remaining[macro.key])} {macro.unit} offen
+              {formatMacroAmount(nutrition.remaining[macro.key], macro.key)} {macro.unit} offen
             </em>
           </button>
         ))}
@@ -9469,7 +9473,7 @@ function InventoryPage({
             />
             <div className="shopping-inventory-summary">
               <span>Kalorien / 100 g</span>
-              <strong>{inventoryNutrition ? `${formatNumber(inventoryNutrition.calories_per_100g)} kcal` : "—"}</strong>
+              <strong>{inventoryNutrition ? `${formatNumber(inventoryNutrition.calories_per_100g, 0)} kcal` : "—"}</strong>
               <span>Protein / 100 g</span>
               <strong>{inventoryNutrition ? `${formatNumber(inventoryNutrition.protein_per_100g)} g` : "—"}</strong>
               <span>Fett / 100 g</span>
@@ -11985,7 +11989,7 @@ function RecipesPage({
                               <span>{ingredient.food.name}</span>
                             </strong>
                             <span>
-                              {formatNumber(getIngredientCalories(ingredient, productUnits))}
+                              {formatNumber(getIngredientCalories(ingredient, productUnits), 0)}{" "}
                               kcal · {formatNumber(ingredient.food.protein_per_100g)}P{" "}
                               {formatNumber(ingredient.food.fat_per_100g)}F{" "}
                               {formatNumber(ingredient.food.carbs_per_100g)} KH ·{" "}
@@ -12101,7 +12105,7 @@ function RecipesPage({
                               <span>{ingredient.food.name}</span>
                             </strong>
                             <span>
-                              {formatNumber(getIngredientCalories(ingredient, productUnits))}
+                              {formatNumber(getIngredientCalories(ingredient, productUnits), 0)}{" "}
                               kcal · {formatNumber(ingredient.food.protein_per_100g)}P{" "}
                               {formatNumber(ingredient.food.fat_per_100g)}F{" "}
                               {formatNumber(ingredient.food.carbs_per_100g)} KH ·{" "}
@@ -12210,7 +12214,7 @@ function RecipesPage({
                     <span>
                       {perServingNutrition === null
                         ? "—"
-                        : `${formatNumber(perServingNutrition[macro.key])} ${macro.key === "calories" ? "kcal" : "g"} pro Portion`}
+                        : `${formatMacroAmount(perServingNutrition[macro.key], macro.key)} ${macro.unit} pro Portion`}
                     </span>
                     <div className="recipe-builder-meter">
                       <span
@@ -12477,8 +12481,9 @@ function RecipesPage({
                         <Stat
                           key={macro.key}
                           label={macro.label}
-                          value={formatNumber(
+                          value={formatMacroAmount(
                             recipeNutrition[recipe.id].per_serving[macro.key],
+                            macro.key,
                           )}
                         />
                       ))}
@@ -14007,7 +14012,7 @@ function NutritionPage({
                         </small>
                       )}
                       <strong>
-                        {formatNumber(selectedTargetMacros[macro.key], 1)}
+                        {formatMacroAmount(selectedTargetMacros[macro.key], macro.key)}
                       </strong>
                       <span>
                         {macro.label}
@@ -14749,7 +14754,7 @@ function SettingsPage({
                 <article className={macro.tone} key={macro.key}>
                   <span>{macro.label}</span>
                   <strong>
-                    {formatNumber(goals[macro.key], macro.key === "calories" ? 0 : 1)}
+                    {formatMacroAmount(goals[macro.key], macro.key)}
                   </strong>
                   <small>{macro.unit}</small>
                 </article>
