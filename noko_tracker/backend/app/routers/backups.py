@@ -20,7 +20,7 @@ from sqlalchemy import create_engine
 from .. import models, schemas
 from ..database import DATABASE_PATH, DATABASE_LOCK, engine, prepare_private_sqlite_file
 from ..upload_limits import MAX_DATABASE_BYTES, copy_upload
-from ..services.database_transfer import DATA_GROUPS, DataTransfer
+from ..services.database_transfer import DATA_GROUPS, LEGACY_COLUMN_DEFAULTS, DataTransfer
 from ..services.training_catalog import backfill_restored_training_catalog
 
 
@@ -197,6 +197,7 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                 columns_by_table[table.name] = columns
                 optional_columns = {"home_assistant_user_id"} if table.name == "users" else set()
                 optional_columns |= CALENDAR_OPTIONAL_COLUMNS.get(table.name, set())
+                optional_columns.update(LEGACY_COLUMN_DEFAULTS.get(table.name, {}))
                 if table.name == "foods":
                     optional_columns |= FOOD_NUTRIENT_COLUMNS
                 if table.name == "product_units":
@@ -452,13 +453,19 @@ def restore_database(upload_path: Path, db_path: Path, filename: str, *, mode="f
                     source_columns = {row[1] for row in source.execute(f'PRAGMA table_info("{table.name}")')}
                     columns = [column.name for column in table.columns
                                if column.name in source_columns and column.name != "home_assistant_user_id"]
-                    names = ", ".join(f'"{name}"' for name in columns)
-                    placeholders = ", ".join("?" for name in columns)
-                    for row in source.execute(f'SELECT {names} FROM "{table.name}"'):
-                        values = list(row)
+                    missing_defaults = {
+                        name: value for name, value in LEGACY_COLUMN_DEFAULTS.get(table.name, {}).items()
+                        if name not in source_columns
+                    }
+                    source_names = ", ".join(f'"{name}"' for name in columns)
+                    target_columns = columns + list(missing_defaults)
+                    target_names = ", ".join(f'"{name}"' for name in target_columns)
+                    placeholders = ", ".join("?" for _ in target_columns)
+                    for row in source.execute(f'SELECT {source_names} FROM "{table.name}"'):
+                        values = [*row, *missing_defaults.values()]
                         if table.name == "users":
                             values[columns.index("password")] = "!"
-                        target.execute(f'INSERT INTO "{table.name}" ({names}) VALUES ({placeholders})', values)
+                        target.execute(f'INSERT INTO "{table.name}" ({target_names}) VALUES ({placeholders})', values)
                 for username, ha_id in bindings.items():
                     target.execute("UPDATE users SET home_assistant_user_id=? WHERE username=?", (ha_id, username))
                 created_definitions = backfill_restored_training_catalog(source, target)

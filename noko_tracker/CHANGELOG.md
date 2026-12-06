@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.58
+
+- Ältere Datenbanksicherungen ohne Prioritätsspalte lassen sich importieren. Fehlende Prioritäten für Produktgruppen und Einkaufsartikel werden auf 0 gesetzt.
+
 ## 3.1.57
 
 - Die Anzahl der Standardsätze lässt sich je Übung im Trainingsplan festlegen. Beim Start einer Einheit legt das Trainingslog die passenden Satzzeilen an.

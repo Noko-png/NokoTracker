@@ -26,6 +26,11 @@ DATA_GROUPS = {
     "shopping": ("Einkaufsliste", {"shopping_list_items"}),
 }
 
+LEGACY_COLUMN_DEFAULTS = {
+    "product_groups": {"priority": 0},
+    "shopping_list_items": {"priority": 0},
+}
+
 # Only these household records have a stable identity across installations.
 IDENTITY_COLUMNS = {
     "users": ("username",),
@@ -170,7 +175,8 @@ class DataTransfer:
         new_id = self.mapping[key]
         self.copied.add(key)
         table = models.Base.metadata.tables[table_name]
-        values = {column: row[column] for column in table.columns.keys() if column in row.keys()}
+        values = LEGACY_COLUMN_DEFAULTS.get(table_name, {}).copy()
+        values.update({column: row[column] for column in table.columns.keys() if column in row.keys()})
         values["id"] = new_id
         if self.recipe_only and table_name in {"recipes", "foods"}:
             values["is_archived"] = False

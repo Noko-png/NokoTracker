@@ -421,6 +421,44 @@ class BackupTest(unittest.TestCase):
                     self.assertEqual((unit.default_conversion_quantity, unit.default_conversion_unit), (None, None))
                     self.assertEqual(db.query(models.Food).one().serving_size, 250)
 
+    def test_missing_priorities_default_to_zero_in_full_and_selected_restores(self):
+        source = self.root / "priorities.db"
+        with Session(self.create_database(source)) as db:
+            food = models.Food(name="Brot", product_group=models.ProductGroup(name="Backwaren", priority=7))
+            db.add(models.ShoppingListItem(name="Brot", food=food, priority=4))
+            db.commit()
+        current = source.read_bytes()
+        self.execute(source, """
+            CREATE TABLE old_product_groups (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL, default_expiry_days INTEGER,
+                default_storage_location TEXT, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL
+            );
+            INSERT INTO old_product_groups
+                SELECT id, name, default_expiry_days, default_storage_location, created_at, updated_at
+                FROM product_groups;
+            DROP TABLE product_groups;
+            ALTER TABLE old_product_groups RENAME TO product_groups;
+            CREATE TABLE old_shopping_list_items (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL, food_id INTEGER REFERENCES foods(id),
+                inventory_item_id INTEGER REFERENCES inventory_items(id), quantity REAL NOT NULL, unit TEXT NOT NULL,
+                store TEXT, is_checked BOOLEAN NOT NULL, notes TEXT, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL
+            );
+            INSERT INTO old_shopping_list_items
+                SELECT id, name, food_id, inventory_item_id, quantity, unit, store, is_checked, notes, created_at, updated_at
+                FROM shopping_list_items;
+            DROP TABLE shopping_list_items;
+            ALTER TABLE old_shopping_list_items RENAME TO shopping_list_items;
+        """)
+        legacy = source.read_bytes()
+        for options in ({"mode": "selected", "groups": '["foods", "shopping"]'}, {}):
+            for content, expected in ((current, (7, 4)), (legacy, (0, 0))):
+                with self.subTest(options=options, expected=expected):
+                    self.upload(content, **options)
+                    with Session(self.engine) as db:
+                        shopping = db.query(models.ShoppingListItem).one()
+                        self.assertEqual(shopping.food.product_group.name, "Backwaren")
+                        self.assertEqual((shopping.food.product_group.priority, shopping.priority), expected)
+
     def test_invalid_default_unit_conversion_is_rejected_before_replacing_database(self):
         source = self.unit_conversion_source()
         before = self.target.read_bytes()
