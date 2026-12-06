@@ -191,6 +191,16 @@ async function exerciseCatalogIsShared(plans) {
       sets: [{ exercise_id: renamed.id, reps: 10 - index, weight_kg: index === 0 ? 12.5 : 25 }],
     });
   }
+  await request("/training/sessions", "POST", {
+    trained_at: `${dateAfter(-32)}T12:00:00`,
+    plan_id: plans[1].id, user_id: 1,
+    sets: [{
+      exercise_id: plans[1].exercises[0].id,
+      alternative_exercise_definition_id: definition.id,
+      reps: 7,
+      weight_kg: 15,
+    }],
+  });
 
   await clickText(".nav-list", "Training");
   await clickText(".topbar-actions", "Aktualisieren");
@@ -199,8 +209,11 @@ async function exerciseCatalogIsShared(plans) {
   if (!(await evaluate(`document.querySelector('${details}').open`))) {
     await click(details + " > summary");
   }
-  await waitFor(`(${analysisRows(newName)}).some(row =>
-    row.textContent.includes('12,5 kg x 10') && row.textContent.includes('25 kg x 9'))`);
+  await waitFor(`(${analysisRows(newName)}).some(row => {
+    const text = row.textContent;
+    return text.includes('12,5 kg x 10') && text.includes('25 kg x 9')
+      && text.includes('15 kg x 7') && text.includes('statt Bankdrücken');
+  })`);
   assert.equal(await evaluate(`(${analysisRows(newName)}).length`), 1,
     "Sets logged in both plans appear under the shared exercise");
 }
@@ -220,6 +233,10 @@ try {
     const planB = await request("/training/plans", "POST", {
       name: "Oberkörper", user_id: 1,
       exercises: [{ name: "Bankdrücken", position: 0 }],
+    });
+    const alternative = "Kurzhanteldrücken";
+    const alternativeDefinition = await request("/training/exercise-definitions", "POST", {
+      name: alternative, user_id: 1,
     });
     mutations.length = 0;
     browserErrors.length = 0;
@@ -298,30 +315,48 @@ try {
     const sessionForm = "form.training-session-form";
     const exerciseGroup = sessionForm + " .training-set-group";
     const plannedExercise = planB.exercises[0];
-    const alternative = "Kurzhanteldrücken";
     const alternativeField = field(exerciseGroup, "Alternative Übung");
+    const alternativeValue = String(alternativeDefinition.id);
     assert.equal(await evaluate(`${field(sessionForm, "Trainingsplan")}.value`), String(planB.id));
     assert.equal(await evaluate(`${field(sessionForm, "Datum")}.value`), dateAfter(2));
     assert.equal(await evaluate("document.querySelector('.training-set-title strong').textContent"), plannedExercise.name);
     await click(`${exerciseGroup} button[title="Übung tauschen"]`);
-    await waitFor(`!!(${alternativeField})`);
-    await fill(exerciseGroup, "Alternative Übung", alternative);
+    await waitFor(`(${alternativeField})?.tagName === "SELECT"`);
+    const offeredAlternatives = await evaluate(`Array.from((${alternativeField}).options).filter(option => option.value).map(option => Number(option.value))`);
+    assert.deepEqual(offeredAlternatives.sort((first, second) => first - second),
+      [planA.exercises[0].exercise_definition_id, alternativeDefinition.id].sort((first, second) => first - second),
+      "The swap picker offers catalog exercises and omits the original exercise");
+    await fill(exerciseGroup, "Alternative Übung", alternativeValue);
     await click(`${exerciseGroup} button[title="Planübung übernehmen"]`);
     await waitFor(`!(${alternativeField})`);
     assert.equal(await evaluate("document.querySelector('.training-set-title strong').textContent"), plannedExercise.name);
 
     await click(`${exerciseGroup} button[title="Übung tauschen"]`);
     await waitFor(`!!(${alternativeField})`);
-    await fill(exerciseGroup, "Alternative Übung", alternative);
+    await fill(exerciseGroup, "Alternative Übung", alternativeValue);
     await fill(sessionForm, "kg", "42.5");
     await fill(sessionForm, "Wdh.", "8");
     await fill(sessionForm, "kg", "45", 1);
     await fill(sessionForm, "Wdh.", "6", 1);
 
+    const draftKey = await evaluate("Object.keys(localStorage).find(key => key.startsWith('heim-erp-training-session-draft-v1:'))");
+    const storedDraft = `JSON.parse(localStorage.getItem(${JSON.stringify(draftKey)}))`;
+    const draftExerciseId = JSON.stringify(String(plannedExercise.id));
+    await waitFor(`${storedDraft}.alternative_exercises?.[${draftExerciseId}] === ${alternativeDefinition.id}`);
+    const legacyDraftScript = width < 760
+      ? await send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+        const draft = ${storedDraft};
+        draft.alternative_exercises[${draftExerciseId}] = ${JSON.stringify(alternative)};
+        localStorage.setItem(${JSON.stringify(draftKey)}, JSON.stringify(draft));
+      })()` })
+      : null;
     await send("Page.reload");
     await waitFor("!!document.querySelector('.dashboard-clean-page') && document.body?.innerText.includes('Kalendertest')", 120000);
+    if (legacyDraftScript) {
+      await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: legacyDraftScript.identifier });
+    }
     await clickText(".nav-list", "Training");
-    await waitFor(`!!document.querySelector('.training-calendar-link') && (${alternativeField})?.value === ${JSON.stringify(alternative)}`);
+    await waitFor(`!!document.querySelector('.training-calendar-link') && (${alternativeField})?.value === ${JSON.stringify(alternativeValue)}`);
     assert.equal(await evaluate(`${field(sessionForm, "Datum")}.value`), dateAfter(2));
     assert.equal(await evaluate(`${field(sessionForm, "kg")}.value`), "42.5");
     assert.equal(await evaluate(`${field(sessionForm, "Wdh.", 1)}.value`), "6");
@@ -334,10 +369,10 @@ try {
     assert.equal(sessions[0].calendar_occurrence_start_at, `${dateAfter(2)}T18:00:00`);
     assert.equal(sessions[0].plan_id, planB.id);
     assert.deepEqual(sessions[0].sets.map((set) => [
-      set.exercise_id, set.alternative_exercise_name, set.weight_kg, set.reps,
+      set.exercise_id, set.alternative_exercise_definition_id, set.alternative_exercise_name, set.weight_kg, set.reps,
     ]), [
-      [plannedExercise.id, alternative, 42.5, 8],
-      [plannedExercise.id, alternative, 45, 6],
+      [plannedExercise.id, alternativeDefinition.id, alternative, 42.5, 8],
+      [plannedExercise.id, alternativeDefinition.id, alternative, 45, 6],
     ]);
     const unchangedPlan = (await request("/training/plans?user_id=1")).find((plan) => plan.id === planB.id);
     assert.deepEqual(unchangedPlan, planB, "Logging an alternative does not modify the training plan");
@@ -345,11 +380,14 @@ try {
     await waitFor(`${savedCard}?.textContent.includes(${JSON.stringify(alternative)})`);
     assert.match(await evaluate(`${savedCard}.textContent`), /Kurzhanteldrücken.*statt Bankdrücken.*42,5 kg.*8 Wdh\..*45 kg.*6 Wdh\./);
 
+    assert.match(await evaluate("document.querySelector('.training-history-panel .panel-header').textContent"), /Trainingsauswertung/);
+    assert.equal(await evaluate("document.querySelector('.training-exercise-analysis > summary').textContent"), "Übungsauswertung");
+    assert.ok(await evaluate("Boolean(document.querySelector('.training-history-panel').compareDocumentPosition(document.querySelector('.training-exercise-analysis')) & Node.DOCUMENT_POSITION_FOLLOWING)"));
     await click(".training-exercise-analysis > summary");
     const exerciseResult = (name) => `Array.from(document.querySelectorAll('.training-exercise-analysis .training-history-row'))
       .find(row => row.querySelector('.training-history-exercise strong')?.textContent === ${JSON.stringify(name)})`;
     await waitFor(`!!(${exerciseResult(alternative)})`);
-    assert.match(await evaluate(`(${exerciseResult(alternative)}).textContent`), /statt Bankdrücken.*42,5 kg x 8.*45 kg x 6/);
+    assert.match(await evaluate(`(${exerciseResult(alternative)}).textContent`), /42,5 kg x 8.*statt Bankdrücken.*45 kg x 6.*statt Bankdrücken/);
     const plannedResult = await evaluate(`(${exerciseResult(plannedExercise.name)}).textContent`);
     assert.match(plannedResult, /Letzter Tausch: Kurzhanteldrücken/);
     assert.doesNotMatch(plannedResult, /42,5 kg|45 kg/);
@@ -474,7 +512,7 @@ try {
     assert.equal((await request("/training/sessions")).length, 6);
     await exerciseCatalogIsShared([planA, planB]);
     assert.deepEqual(browserErrors, []);
-    console.log("PASS " + width + "px: training calendar, exercise substitution, shared exercise catalog and analysis, card and table history, plan and period filters");
+    console.log("PASS " + width + "px: calendar training, catalog-only substitutions, restored drafts, separate training and exercise analysis, history filters");
     await send("Page.navigate", { url: "about:blank" });
   }
 } finally {

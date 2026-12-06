@@ -77,7 +77,7 @@ class SecurityTest(unittest.TestCase):
             db.commit()
         self.app = FastAPI()
         for router in [users.router, weight.router, training.plans_router, training.exercises_router,
-                       training.sessions_router, meals.router, calendar.router, calendar.groups_router,
+                       training.exercise_definitions_router, training.sessions_router, meals.router, calendar.router, calendar.groups_router,
                        nutrition.router, backups.router, imports.router, dashboard.router, storage_locations.router,
                        recipe_transfers.router, recipes.router]:
             self.app.include_router(router)
@@ -228,6 +228,22 @@ class SecurityTest(unittest.TestCase):
         self.assertEqual(status, 201, session)
         self.assertEqual(self.call("POST", "/training/sessions", {"plan_id": 2, "user_id": 1, "sets": [{"exercise_id": 2, "reps": 5}]})[0], 404)
         self.assertEqual(self.call("GET", "/training/exercises/2/results")[0], 404)
+
+    def test_training_alternatives_use_only_the_authenticated_profiles_catalog(self):
+        catalog = "/training/exercise-definitions"
+        own_status, own = self.call("POST", catalog, {"name": "Kniebeuge"})
+        foreign_status, foreign = self.call("POST", catalog, {"name": "Beinpresse"}, identity="b")
+        self.assertEqual((own_status, foreign_status), (201, 201))
+        self.assertEqual([row["id"] for row in self.call("GET", catalog)[1]], [own["id"]])
+
+        payload = {"plan_id": 1, "sets": [{"exercise_id": 1, "reps": 5}]}
+        payload["sets"][0]["alternative_exercise_definition_id"] = foreign["id"]
+        self.assertEqual(self.call("POST", "/training/sessions", payload)[0], 422)
+        payload["sets"][0]["alternative_exercise_definition_id"] = own["id"]
+        status, session = self.call("POST", "/training/sessions", payload)
+        self.assertEqual(status, 201, session)
+        self.assertEqual(session["sets"][0]["alternative_exercise_definition"]["id"], own["id"])
+        self.assertEqual(self.call("GET", "/training/sessions", identity="b")[1], [])
 
     def test_size_limits_and_cross_site_requests(self):
         self.assertEqual(self.call("POST", "/weight-entries", {}, headers={"content-length": str(100 * 1024 * 1024)})[0], 413)

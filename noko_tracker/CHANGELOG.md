@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.56
+
+- Beim Übungstausch im Trainingslog stehen Übungen aus den Stammdaten zur Auswahl. Die Übungsauswertung ordnet Ersatzsätze der tatsächlich ausgeführten Übung zu und kennzeichnet den Tausch.
+- Unter dem Trainingslog stehen die Trainingsauswertung mit Karten und Tabelle und die separate Übungsauswertung.
+
 ## 3.1.55
 
 - Übungen haben eigene Stammdaten und lassen sich mehreren Trainingsplänen zuordnen. Die Übungsauswertung zeigt ihre Ergebnisse aus allen Plänen zusammen.

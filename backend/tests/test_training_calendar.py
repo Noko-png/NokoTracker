@@ -166,6 +166,9 @@ class TrainingCalendarTest(unittest.TestCase):
 
     def test_alternative_is_saved_for_one_session_and_shown_in_exercise_results(self):
         exercise = self.plan.exercises[0]
+        definition = training.create_training_exercise_definition(
+            schemas.TrainingExerciseDefinitionCreate(name="Beinpresse", user_id=self.user_id), db=self.db,
+        )
         sets = [
             schemas.TrainingSessionSetCreate(
                 exercise_id=exercise.id,
@@ -188,6 +191,7 @@ class TrainingCalendarTest(unittest.TestCase):
             [row.alternative_exercise_name for row in schemas.TrainingSessionRead.model_validate(sessions[1]).sets],
             ["Beinpresse", "Beinpresse"],
         )
+        self.assertEqual([row.alternative_exercise_definition_id for row in substituted.sets], [definition.id] * 2)
         results = training.list_training_exercise_results(
             exercise.id, sort="date-desc", user_id=self.user_id, limit=500, db=self.db,
         )
@@ -198,6 +202,9 @@ class TrainingCalendarTest(unittest.TestCase):
 
     def test_alternative_must_match_across_sets_and_invalid_update_keeps_original(self):
         exercise_id = self.plan.exercises[0].id
+        training.create_training_exercise_definition(
+            schemas.TrainingExerciseDefinitionCreate(name="Beinpresse", user_id=self.user_id), db=self.db,
+        )
         alternative = schemas.TrainingSessionSetCreate(
             exercise_id=exercise_id, alternative_exercise_name="Beinpresse", reps=8,
         )

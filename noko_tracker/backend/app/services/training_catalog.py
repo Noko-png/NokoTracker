@@ -46,6 +46,47 @@ def backfill_training_exercise_definitions(connection: sqlite3.Connection) -> in
     return created
 
 
+def backfill_training_alternative_definitions(connection: sqlite3.Connection) -> None:
+    """Resolve unambiguous legacy names without changing the historical labels."""
+    definitions: dict[tuple[int | None, str], int | None] = {}
+    for definition_id, name, user_id in connection.execute(
+        "SELECT id, name, user_id FROM training_exercise_definitions"
+    ):
+        key = (user_id, normalize_training_exercise_name(name))
+        definitions[key] = None if key in definitions else definition_id
+
+    updates = []
+    for set_id, name, user_id, planned_definition_id in connection.execute("""
+        SELECT recorded.id, recorded.alternative_exercise_name, session.user_id, planned.exercise_definition_id
+        FROM training_session_sets AS recorded
+        JOIN training_sessions AS session ON session.id = recorded.session_id
+        JOIN training_exercises AS planned ON planned.id = recorded.exercise_id AND planned.plan_id = session.plan_id
+        JOIN training_plans AS plan ON plan.id = session.plan_id
+        WHERE recorded.alternative_exercise_definition_id IS NULL
+          AND recorded.alternative_exercise_name IS NOT NULL
+          AND plan.user_id IS session.user_id
+    """):
+        if not isinstance(name, str):
+            continue
+        definition_id = definitions.get((user_id, normalize_training_exercise_name(name)))
+        if definition_id is not None and definition_id != planned_definition_id:
+            updates.append((definition_id, set_id))
+    connection.executemany(
+        "UPDATE training_session_sets SET alternative_exercise_definition_id=? WHERE id=?",
+        updates,
+    )
+
+
+def backfill_restored_training_catalog(source: sqlite3.Connection, target: sqlite3.Connection) -> int:
+    created = backfill_training_exercise_definitions(target)
+    if not any(
+        row[1] == "alternative_exercise_definition_id"
+        for row in source.execute("PRAGMA table_info(training_session_sets)")
+    ):
+        backfill_training_alternative_definitions(target)
+    return created
+
+
 def migrate_training_exercise_catalog(connection: sqlite3.Connection) -> None:
     columns = {row[1] for row in connection.execute("PRAGMA table_info(training_exercises)")}
     if "exercise_definition_id" not in columns:
@@ -60,3 +101,15 @@ def migrate_training_exercise_catalog(connection: sqlite3.Connection) -> None:
         ON training_exercises(exercise_definition_id)
     """)
     backfill_training_exercise_definitions(connection)
+
+    set_columns = {row[1] for row in connection.execute("PRAGMA table_info(training_session_sets)")}
+    if "alternative_exercise_definition_id" not in set_columns:
+        connection.execute("""
+            ALTER TABLE training_session_sets ADD COLUMN alternative_exercise_definition_id INTEGER
+                REFERENCES training_exercise_definitions(id) ON DELETE RESTRICT
+        """)
+        backfill_training_alternative_definitions(connection)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS ix_training_session_sets_alternative_exercise_definition_id
+        ON training_session_sets(alternative_exercise_definition_id)
+    """)

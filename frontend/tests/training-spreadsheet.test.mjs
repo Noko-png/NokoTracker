@@ -90,3 +90,32 @@ test("substitution sets have separate rows and totals from planned exercises", (
     ["Kurzhanteldrücken", "Bankdrücken", [null, 128, 144]],
   ]);
 });
+
+test("catalog substitutions align by ID and show the current catalog name", () => {
+  const bench = { id: 1, name: "Bankdrücken", position: 0 };
+  const dumbbells = { id: 2, exercise_definition_id: 7, name: "Kurzhantel-Bankdrücken", position: 1 };
+  const definition = { id: 7, name: dumbbells.name };
+  const original = session(1, "2026-11-03T12:00:00", 1, [
+    set(1, dumbbells, 1, 22, 8),
+    {
+      ...set(2, bench, 1, 16, 8),
+      alternative_exercise_definition_id: definition.id,
+      alternative_exercise_definition: definition,
+      alternative_exercise_name: "Alte Bezeichnung",
+    },
+  ]);
+  const repeated = session(2, "2026-11-09T12:00:00", 1, [
+    {
+      ...set(3, bench, 1, 18, 8),
+      alternative_exercise_definition_id: definition.id,
+      alternative_exercise_definition: definition,
+      alternative_exercise_name: "Anderer historischer Name",
+    },
+  ]);
+
+  const { exercises } = buildTrainingSpreadsheet([repeated, original]);
+  assert.deepEqual(exercises.map(({ name, alternativeFor, totals }) => [name, alternativeFor, totals]), [
+    ["Kurzhantel-Bankdrücken", "Bankdrücken", [128, 144]],
+    ["Kurzhantel-Bankdrücken", undefined, [176, null]],
+  ]);
+});

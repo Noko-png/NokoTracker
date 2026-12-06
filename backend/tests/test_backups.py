@@ -553,6 +553,75 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(exercise.exercise_definition_id, definition.id)
             self.assertTrue(exercise.archived)
 
+    def test_training_alternative_reference_roundtrips_with_its_snapshot(self):
+        source = self.source_with_data()
+        self.execute(source, """
+            INSERT INTO training_exercise_definitions (id,name,user_id,created_at,updated_at)
+                VALUES (2,'Beinpresse umbenannt',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+            UPDATE training_session_sets
+                SET alternative_exercise_definition_id=2, alternative_exercise_name='Beinpresse';
+        """)
+        self.matching_profile()
+        with Session(self.engine) as db:
+            db.add(models.TrainingExerciseDefinition(id=2, name="Andere Übung", user_id=42))
+            db.commit()
+        for mode, options, user_id in (
+            ("selected", {"groups": '["training"]'}, 42),
+            ("full", {}, 1),
+        ):
+            with self.subTest(mode=mode):
+                self.upload(source.read_bytes(), mode=mode, **options)
+                with closing(sqlite3.connect(self.target)) as connection:
+                    definition_id, snapshot, name, owner, session_owner = connection.execute("""
+                        SELECT recorded.alternative_exercise_definition_id, recorded.alternative_exercise_name,
+                               definition.name, definition.user_id, session.user_id
+                        FROM training_session_sets AS recorded
+                        JOIN training_exercise_definitions AS definition ON definition.id = recorded.alternative_exercise_definition_id
+                        JOIN training_sessions AS session ON session.id = recorded.session_id
+                    """).fetchone()
+                    self.assertEqual((snapshot, name, owner, session_owner),
+                                     ("Beinpresse", "Beinpresse umbenannt", user_id, user_id))
+                    self.assertEqual(definition_id == 2, mode == "full")
+
+    def test_legacy_training_alternative_is_linked_in_full_and_selected_restores(self):
+        source = self.source_with_data()
+        self.execute(source, """
+            INSERT INTO training_exercise_definitions (id,name,user_id,created_at,updated_at)
+                VALUES (2,'Beinpresse',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+            CREATE TABLE legacy_training_session_sets AS
+                SELECT id, session_id, exercise_id, set_index, weight_kg, reps, notes, created_at, updated_at,
+                       'BEINPRESSE' AS alternative_exercise_name
+                FROM training_session_sets;
+            DROP TABLE training_session_sets;
+            ALTER TABLE legacy_training_session_sets RENAME TO training_session_sets;
+        """)
+        self.matching_profile()
+        for mode, options in (("selected", {"groups": '["training"]'}), ("full", {})):
+            with self.subTest(mode=mode):
+                result = self.upload(source.read_bytes(), mode=mode, **options)
+                self.assertEqual(result.imported_tables["training_exercise_definitions"], 2)
+                with closing(sqlite3.connect(self.target)) as connection:
+                    self.assertEqual(connection.execute("""
+                        SELECT recorded.alternative_exercise_name, definition.name, recorded.weight_kg, recorded.reps
+                        FROM training_session_sets AS recorded
+                        JOIN training_exercise_definitions AS definition ON definition.id = recorded.alternative_exercise_definition_id
+                    """).fetchone(), ("BEINPRESSE", "Beinpresse", 50, 10))
+
+    def test_training_alternative_with_another_profiles_definition_is_rejected(self):
+        source = self.source_with_data()
+        self.execute(source, """
+            INSERT INTO training_exercise_definitions (id,name,user_id,created_at,updated_at)
+                VALUES (2,'Beinpresse',NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+            UPDATE training_session_sets
+                SET alternative_exercise_definition_id=2, alternative_exercise_name='Beinpresse';
+        """)
+        before = self.snapshot(self.target)
+        with self.assertRaises(HTTPException) as error:
+            self.upload(source.read_bytes())
+        self.assertEqual(error.exception.status_code, 422)
+        self.assertIn("eines anderen Profils", error.exception.detail)
+        self.assertEqual(self.snapshot(self.target), before)
+
     def test_training_catalog_cross_profile_links_are_rejected(self):
         source = self.source_with_data()
         self.execute(source, "UPDATE training_exercise_definitions SET user_id=NULL")

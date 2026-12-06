@@ -645,6 +645,7 @@ export type TrainingPlanUpdate = Partial<Omit<TrainingPlanCreate, "exercises">>;
 
 export type TrainingSessionSetCreate = {
   exercise_id: number;
+  alternative_exercise_definition_id?: number | null;
   alternative_exercise_name?: string | null;
   set_index: number;
   weight_kg: number;
@@ -656,6 +657,7 @@ export type TrainingSessionSet = TrainingSessionSetCreate & {
   id: number;
   session_id: number;
   exercise: TrainingExercise;
+  alternative_exercise_definition?: TrainingExerciseDefinition | null;
   created_at: string;
   updated_at: string;
 };
@@ -695,6 +697,8 @@ export type TrainingExerciseResult = {
   trained_at: string;
   exercise_id: number;
   exercise_name: string;
+  alternative_exercise_definition_id?: number | null;
+  alternative_exercise_definition?: TrainingExerciseDefinition | null;
   alternative_exercise_name?: string | null;
   set_index: number;
   weight_kg: number;

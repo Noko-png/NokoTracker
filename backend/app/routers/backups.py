@@ -21,7 +21,7 @@ from .. import models, schemas
 from ..database import DATABASE_PATH, DATABASE_LOCK, engine, prepare_private_sqlite_file
 from ..upload_limits import MAX_DATABASE_BYTES, copy_upload
 from ..services.database_transfer import DATA_GROUPS, DataTransfer
-from ..services.training_catalog import backfill_training_exercise_definitions
+from ..services.training_catalog import backfill_restored_training_catalog
 
 
 router = APIRouter(prefix="/database", tags=["database"])
@@ -39,6 +39,7 @@ CALENDAR_OPTIONAL_COLUMNS = {
     "training_sessions": {"calendar_event_id", "calendar_occurrence_start_at"},
 }
 TRAINING_ALTERNATIVE_COLUMN = "alternative_exercise_name"
+TRAINING_ALTERNATIVE_REFERENCE = "alternative_exercise_definition_id"
 TRAINING_CATALOG_TABLE = "training_exercise_definitions"
 TRAINING_CATALOG_COLUMNS = {"exercise_definition_id", "archived"}
 MAX_SQLITE_VALUE_BYTES = 12 * 1024 * 1024
@@ -114,6 +115,48 @@ def validate_training_catalog(connection: sqlite3.Connection, exercise_columns: 
         raise ValueError("Eine Planübung verweist auf Übungsstammdaten eines anderen Profils.")
 
 
+def validate_training_alternative_references(
+    connection: sqlite3.Connection,
+    columns_by_table: dict[str, set[str]],
+) -> None:
+    set_columns = columns_by_table["training_session_sets"]
+    if TRAINING_ALTERNATIVE_REFERENCE not in set_columns:
+        return
+    snapshot_count = "COUNT(alternative_exercise_name)" if TRAINING_ALTERNATIVE_COLUMN in set_columns else "0"
+    if connection.execute(f"""
+        SELECT 1 FROM training_session_sets
+        GROUP BY session_id, exercise_id
+        HAVING COUNT(alternative_exercise_definition_id) > 0
+           AND (COUNT(alternative_exercise_definition_id) != COUNT(*)
+                OR MIN(alternative_exercise_definition_id) != MAX(alternative_exercise_definition_id)
+                OR {snapshot_count} != COUNT(*))
+        LIMIT 1
+    """).fetchone():
+        raise ValueError("Die Sicherung enthält uneinheitliche Ersatzübungen für dieselbe Planübung.")
+
+    if connection.execute("""
+        SELECT 1 FROM training_session_sets AS recorded
+        JOIN training_sessions AS session ON session.id = recorded.session_id
+        JOIN training_plans AS plan ON plan.id = session.plan_id
+        JOIN training_exercise_definitions AS alternative ON alternative.id = recorded.alternative_exercise_definition_id
+        WHERE plan.user_id IS NOT alternative.user_id OR session.user_id IS NOT alternative.user_id
+        LIMIT 1
+    """).fetchone():
+        raise ValueError("Eine Ersatzübung verweist auf Übungsstammdaten eines anderen Profils.")
+    original_reference = ""
+    if "exercise_definition_id" in columns_by_table["training_exercises"]:
+        original_reference = "OR planned.exercise_definition_id = recorded.alternative_exercise_definition_id"
+    if connection.execute(f"""
+        SELECT 1 FROM training_session_sets AS recorded
+        JOIN training_sessions AS session ON session.id = recorded.session_id
+        JOIN training_exercises AS planned ON planned.id = recorded.exercise_id
+        WHERE recorded.alternative_exercise_definition_id IS NOT NULL
+          AND (session.plan_id != planned.plan_id {original_reference})
+        LIMIT 1
+    """).fetchone():
+        raise ValueError("Eine Ersatzübung ist einer ungültigen Planübung zugeordnet.")
+
+
 def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
     try:
         connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
@@ -159,7 +202,7 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                 if table.name == "product_units":
                     optional_columns |= UNIT_CONVERSION_COLUMNS
                 if table.name == "training_session_sets":
-                    optional_columns.add(TRAINING_ALTERNATIVE_COLUMN)
+                    optional_columns |= {TRAINING_ALTERNATIVE_COLUMN, TRAINING_ALTERNATIVE_REFERENCE}
                 if table.name == "training_exercises":
                     optional_columns |= TRAINING_CATALOG_COLUMNS
                 missing_columns = sorted(set(table.columns.keys()) - columns - optional_columns)
@@ -186,6 +229,7 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
 
             if TRAINING_CATALOG_TABLE in table_names:
                 validate_training_catalog(connection, columns_by_table["training_exercises"])
+                validate_training_alternative_references(connection, columns_by_table)
 
             if connection.execute("PRAGMA foreign_key_check").fetchone():
                 raise ValueError("Die Datenbank enthaelt ungueltige Datenverknuepfungen.")
@@ -411,7 +455,7 @@ def restore_database(upload_path: Path, db_path: Path, filename: str, *, mode="f
                         target.execute(f'INSERT INTO "{table.name}" ({names}) VALUES ({placeholders})', values)
                 for username, ha_id in bindings.items():
                     target.execute("UPDATE users SET home_assistant_user_id=? WHERE username=?", (ha_id, username))
-                created_definitions = backfill_training_exercise_definitions(target)
+                created_definitions = backfill_restored_training_catalog(source, target)
                 table_counts[TRAINING_CATALOG_TABLE] = table_counts.get(TRAINING_CATALOG_TABLE, 0) + created_definitions
                 target.commit()
             finally:

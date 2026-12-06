@@ -1189,6 +1189,13 @@ button {
   border-bottom: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
 }
 
+.training-evaluations {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
 .training-history-panel {
   min-width: 0;
 }
@@ -1339,7 +1346,7 @@ button {
   min-width: 0;
 }
 
-.training-column.wide .panel:first-child {
+.training-column.wide > .panel:first-child {
   border-color: color-mix(in srgb, var(--primary) 52%, var(--line));
 }
 
@@ -1740,6 +1747,10 @@ button {
 .training-exercise-analysis > summary {
   cursor: pointer;
   font-weight: 800;
+}
+
+.training-exercise-analysis > summary h2 {
+  display: inline;
 }
 
 .training-exercise-analysis[open] > summary {

@@ -13,7 +13,7 @@ export function TrainingSpreadsheetView({ sessions }: {
   const valueColumns = sheet.sessions.length * 3;
 
   return (
-    <div aria-label="Trainingsverlauf als Tabelle" className="training-spreadsheet-scroll" role="region" tabIndex={0}>
+    <div aria-label="Trainingsauswertung als Tabelle" className="training-spreadsheet-scroll" role="region" tabIndex={0}>
       <table aria-label="Übungen und Sätze pro Einheit" className="training-spreadsheet">
         <colgroup><col /></colgroup>
         {sheet.sessions.map((session) => <colgroup key={session.id} span={3} />)}

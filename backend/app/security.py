@@ -255,6 +255,11 @@ def protect_personal_writes(db, _context, _instances):
                 references.append((models.TrainingExerciseDefinition, obj.exercise_definition_id, None))
         if isinstance(obj, models.TrainingSessionSet):
             references.extend([(models.TrainingSession, obj.session_id, obj.session), (models.TrainingExercise, obj.exercise_id, obj.exercise)])
+            definition_history = state.attrs.alternative_exercise_definition.history
+            if definition_history.added and definition_history.added[0] is not None:
+                references.append((models.TrainingExerciseDefinition, None, definition_history.added[0]))
+            elif obj.alternative_exercise_definition_id is not None:
+                references.append((models.TrainingExerciseDefinition, obj.alternative_exercise_definition_id, None))
         for model, reference_id, related in references:
             target = db.get(model, reference_id) if reference_id else related
             owner = target.plan.user_id if isinstance(target, models.TrainingExercise) else getattr(target, "user_id", None)

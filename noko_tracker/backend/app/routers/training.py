@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -103,39 +105,101 @@ def get_session_or_404(db: Session, session_id: int) -> models.TrainingSession:
     return training_session
 
 
-def validate_session_sets(
+def effective_session_user_id(db: Session, user_id: int | None) -> int | None:
+    principal = db.info.get("principal")
+    if user_id is None and principal and not principal.is_admin:
+        return principal.user_id
+    return user_id
+
+
+def prepare_session_sets(
     db: Session,
-    plan_id: int,
+    plan: models.TrainingPlan,
+    user_id: int | None,
     sets: list[schemas.TrainingSessionSetCreate],
-    retained_exercise_ids: set[int] | None = None,
-) -> None:
+    retained_sets: tuple[models.TrainingSessionSet, ...] = (),
+) -> list[dict]:
     if not sets:
         raise HTTPException(status_code=422, detail="Training session needs at least one set")
 
     exercise_ids = {set_in.exercise_id for set_in in sets}
-    valid_exercise_ids = {
-        exercise_id
-        for (exercise_id,) in db.query(models.TrainingExercise.id)
-        .filter(models.TrainingExercise.plan_id == plan_id)
+    retained_by_index = defaultdict(list)
+    for row in retained_sets:
+        retained_by_index[row.exercise_id, row.set_index].append(row)
+    exercise_definitions = dict(
+        db.query(models.TrainingExercise.id, models.TrainingExercise.exercise_definition_id)
+        .filter(models.TrainingExercise.plan_id == plan.id)
         .filter(models.TrainingExercise.id.in_(exercise_ids))
         .filter(or_(
             models.TrainingExercise.archived.is_(False),
-            models.TrainingExercise.id.in_(retained_exercise_ids or ()),
+            models.TrainingExercise.id.in_({row.exercise_id for row in retained_sets}),
         ))
         .all()
-    }
-    invalid_ids = sorted(exercise_ids - valid_exercise_ids)
+    )
+    invalid_ids = sorted(exercise_ids - exercise_definitions.keys())
     if invalid_ids:
         raise HTTPException(
             status_code=422,
             detail=f"Exercises do not belong to this plan: {', '.join(map(str, invalid_ids))}",
         )
 
-    alternatives: dict[int, str | None] = {}
+    requested_ids = {row.alternative_exercise_definition_id for row in sets} - {None}
+    lookup_names = any(row.alternative_exercise_name and row.alternative_exercise_definition_id is None for row in sets)
+    definitions_by_id = {}
+    definitions_by_name = {}
+    same_profile = effective_session_user_id(db, user_id) == plan.user_id
+    if requested_ids and not same_profile:
+        raise HTTPException(422, "Training und Übungsstammdaten müssen zum selben Profil gehören.")
+    if same_profile and (requested_ids or lookup_names):
+        query = db.query(models.TrainingExerciseDefinition).filter_by(user_id=plan.user_id)
+        if not lookup_names:
+            query = query.filter(models.TrainingExerciseDefinition.id.in_(requested_ids))
+        for definition in query:
+            definitions_by_id[definition.id] = definition
+            definitions_by_name.setdefault(normalize_training_exercise_name(definition.name), []).append(definition)
+
+    alternatives: dict[int, tuple[int | None, str | None]] = {}
+    prepared = []
     for set_in in sets:
-        name = set_in.alternative_exercise_name
-        if alternatives.setdefault(set_in.exercise_id, name) != name:
+        definition_id = set_in.alternative_exercise_definition_id
+        requested_name = set_in.alternative_exercise_name
+        definition = definitions_by_id.get(definition_id)
+        legacy_name = None
+        if definition_id is None and requested_name is not None:
+            name_key = normalize_training_exercise_name(requested_name)
+            candidates = retained_by_index.get((set_in.exercise_id, set_in.set_index), [])
+            for index, retained in enumerate(candidates):
+                if (
+                    not retained.alternative_exercise_name
+                    or name_key != normalize_training_exercise_name(retained.alternative_exercise_name)
+                ):
+                    continue
+                candidates.pop(index)
+                if retained.alternative_exercise_definition_id is None:
+                    legacy_name = retained.alternative_exercise_name
+                else:
+                    definition = definitions_by_id.get(retained.alternative_exercise_definition_id)
+                break
+            if definition is None and legacy_name is None:
+                matches = definitions_by_name.get(name_key, [])
+                if len(matches) == 1:
+                    definition = matches[0]
+        if (definition_id is not None or requested_name is not None) and definition is None and legacy_name is None:
+            raise HTTPException(422, "Bitte eine alternative Übung aus deinen Stammdaten wählen.")
+        if definition is not None and definition.id == exercise_definitions[set_in.exercise_id]:
+            raise HTTPException(422, "Die alternative Übung muss sich von der Planübung unterscheiden.")
+        alternative = (
+            (definition.id, definition.name) if definition is not None else (None, legacy_name)
+        )
+        if alternatives.setdefault(set_in.exercise_id, alternative) != alternative:
             raise HTTPException(422, "Wähle für alle Sätze derselben Planübung dieselbe Alternative.")
+        prepared.append({
+            **set_in.model_dump(),
+            "alternative_exercise_definition_id": alternative[0],
+            "alternative_exercise_name": alternative[1],
+        })
+
+    return prepared
 
 
 def validate_calendar_link(
@@ -153,8 +217,7 @@ def validate_calendar_link(
     event = db.query(models.CalendarEvent).filter(models.CalendarEvent.id == data.calendar_event_id).first()
     if event is None:
         raise HTTPException(404, "Kalendertermin nicht gefunden.")
-    principal = db.info.get("principal")
-    user_id = data.user_id if data.user_id is not None else (principal.user_id if principal and not principal.is_admin else None)
+    user_id = effective_session_user_id(db, data.user_id)
     if user_id != event.user_id or user_id != plan.user_id:
         raise HTTPException(422, "Training und Kalendertermin muessen zum gleichen Profil gehoeren.")
     plan_ids = event.training_plan_ids
@@ -226,7 +289,12 @@ def update_training_exercise_definition(
 def delete_training_exercise_definition(definition_id: int, db: Session = Depends(get_db)):
     definition = get_exercise_definition_or_404(db, definition_id)
     slot = models.TrainingExercise.__table__
-    if db.scalar(select(slot.c.id).where(slot.c.exercise_definition_id == definition.id).limit(1)) is not None:
+    session_set = models.TrainingSessionSet.__table__
+    used_by_plan = select(slot.c.id).where(slot.c.exercise_definition_id == definition.id).exists()
+    used_as_alternative = select(session_set.c.id).where(
+        session_set.c.alternative_exercise_definition_id == definition.id
+    ).exists()
+    if db.scalar(select(or_(used_by_plan, used_as_alternative))):
         raise HTTPException(409, "Die Übung wird in einem Trainingsplan oder in protokollierten Einheiten verwendet.")
     crud.delete(db, definition)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -361,6 +429,7 @@ def list_training_sessions(
         selectinload(models.TrainingSession.sets)
         .selectinload(models.TrainingSessionSet.exercise)
         .selectinload(models.TrainingExercise.exercise_definition),
+        selectinload(models.TrainingSession.sets).selectinload(models.TrainingSessionSet.alternative_exercise_definition),
     )
     if user_id is not None:
         query = query.filter(models.TrainingSession.user_id == user_id)
@@ -385,7 +454,7 @@ def create_training_session(
 ):
     plan = get_plan_or_404(db, session_in.plan_id)
     ensure_user_exists(db, session_in.user_id)
-    validate_session_sets(db, session_in.plan_id, session_in.sets)
+    sets = prepare_session_sets(db, plan, session_in.user_id, session_in.sets)
     validate_calendar_link(db, session_in, plan)
 
     training_session = models.TrainingSession(
@@ -393,8 +462,7 @@ def create_training_session(
     )
     db.add(training_session)
     db.flush()
-    for index, set_in in enumerate(session_in.sets, start=1):
-        set_data = set_in.model_dump()
+    for index, set_data in enumerate(sets, start=1):
         set_data["set_index"] = set_data.get("set_index") or index
         training_session.sets.append(models.TrainingSessionSet(**set_data))
     db.commit()
@@ -424,11 +492,17 @@ def update_training_session(
 
     # Validate all input before modifying persistent rows; invalid sets must not
     # leak a partially changed session into a caller's next transaction.
+    same_profile = effective_session_user_id(db, merged.user_id) == training_session.user_id
+    same_plan = plan_id == training_session.plan_id
+    replacement_sets = None
     if session_in.sets is not None:
-        validate_session_sets(db, plan_id, session_in.sets, {row.exercise_id for row in training_session.sets})
-    elif plan_id != training_session.plan_id:
+        replacement_sets = prepare_session_sets(
+            db, plan, merged.user_id, session_in.sets,
+            tuple(training_session.sets) if same_profile and same_plan else (),
+        )
+    elif not same_plan or (not same_profile and any(row.alternative_exercise_definition_id for row in training_session.sets)):
         existing_sets = [schemas.TrainingSessionSetCreate.model_validate(row, from_attributes=True) for row in training_session.sets]
-        validate_session_sets(db, plan_id, existing_sets)
+        prepare_session_sets(db, plan, merged.user_id, existing_sets)
 
     update_data = session_in.model_dump(exclude_unset=True, exclude={"sets"})
     if "calendar_event_id" in update_data or "calendar_occurrence_start_at" in update_data:
@@ -436,11 +510,10 @@ def update_training_session(
     for field, value in update_data.items():
         setattr(training_session, field, value)
 
-    if session_in.sets is not None:
+    if replacement_sets is not None:
         training_session.sets.clear()
         db.flush()
-        for index, set_in in enumerate(session_in.sets, start=1):
-            set_data = set_in.model_dump()
+        for index, set_data in enumerate(replacement_sets, start=1):
             set_data["set_index"] = set_data.get("set_index") or index
             training_session.sets.append(models.TrainingSessionSet(**set_data))
 
@@ -476,6 +549,7 @@ def list_training_exercise_results(
         .options(
             selectinload(models.TrainingSessionSet.session).selectinload(models.TrainingSession.plan),
             selectinload(models.TrainingSessionSet.exercise).selectinload(models.TrainingExercise.exercise_definition),
+            selectinload(models.TrainingSessionSet.alternative_exercise_definition),
         )
         .filter(models.TrainingSessionSet.exercise_id == exercise.id)
     )
@@ -491,6 +565,8 @@ def list_training_exercise_results(
             "trained_at": set_row.session.trained_at,
             "exercise_id": set_row.exercise_id,
             "exercise_name": set_row.exercise.resolved_name,
+            "alternative_exercise_definition_id": set_row.alternative_exercise_definition_id,
+            "alternative_exercise_definition": set_row.alternative_exercise_definition,
             "alternative_exercise_name": set_row.alternative_exercise_name,
             "set_index": set_row.set_index,
             "weight_kg": set_row.weight_kg,

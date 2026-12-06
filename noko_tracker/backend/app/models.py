@@ -702,6 +702,9 @@ class TrainingSessionSet(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
+    alternative_exercise_definition_id = Column(
+        Integer, ForeignKey("training_exercise_definitions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     alternative_exercise_name = Column(String(200), nullable=True)
     set_index = Column(Integer, default=1, nullable=False, index=True)
     weight_kg = Column(Float, default=0.0, nullable=False)
@@ -710,6 +713,7 @@ class TrainingSessionSet(TimestampMixin, Base):
 
     session = relationship("TrainingSession", back_populates="sets")
     exercise = relationship("TrainingExercise", back_populates="sets")
+    alternative_exercise_definition = relationship("TrainingExerciseDefinition")
 
     __table_args__ = (
         CheckConstraint("set_index >= 1", name="ck_training_set_index_positive"),

@@ -6,7 +6,7 @@ import sqlite3
 from collections import Counter
 
 from .. import models, schemas
-from .training_catalog import backfill_training_exercise_definitions
+from .training_catalog import backfill_restored_training_catalog
 
 
 DATA_GROUPS = {
@@ -127,7 +127,7 @@ class DataTransfer:
                         continue
                     self.copy_row(table.name, row)
         if "training" in groups:
-            self.counts["training_exercise_definitions"] += backfill_training_exercise_definitions(self.target)
+            self.counts["training_exercise_definitions"] += backfill_restored_training_catalog(self.source, self.target)
         self.check_links()
 
     def add_recipes(self, recipe_ids: list[int]):

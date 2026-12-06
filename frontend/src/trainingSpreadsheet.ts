@@ -20,6 +20,12 @@ export function normalizeTrainingExerciseName(name: string) {
   return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("de-DE");
 }
 
+export function trainingAlternativeExercise(set: TrainingSessionSet): { definitionId: number | null; name: string } | null {
+  const definition = set.alternative_exercise_definition;
+  const name = definition?.name ?? set.alternative_exercise_name?.trim();
+  return name ? { definitionId: set.alternative_exercise_definition_id ?? definition?.id ?? null, name } : null;
+}
+
 function compareExerciseOrder(first: TrainingExercise, second: TrainingExercise) {
   return first.position - second.position || first.id - second.id;
 }
@@ -66,16 +72,18 @@ export function buildTrainingSpreadsheet(input: readonly TrainingSession[]): {
     const setOccurrences = new Map<string, number>();
     for (const set of sets) {
       const plannedKey = keys.get(set.exercise.id) ?? `exercise:${set.exercise.id}`;
-      const alternativeName = set.alternative_exercise_name;
-      const key = alternativeName
-        ? JSON.stringify([plannedKey, normalizeTrainingExerciseName(alternativeName)])
+      const alternative = trainingAlternativeExercise(set);
+      const key = alternative
+        ? JSON.stringify([plannedKey, alternative.definitionId == null
+          ? `name:${normalizeTrainingExerciseName(alternative.name)}`
+          : `definition:${alternative.definitionId}`])
         : plannedKey;
       let exercise = exercises.get(key);
       if (!exercise) {
         exercise = {
           key,
-          name: alternativeName || set.exercise.name,
-          alternativeFor: alternativeName ? set.exercise.name : undefined,
+          name: alternative?.name ?? set.exercise.name,
+          alternativeFor: alternative ? set.exercise.name : undefined,
           rows: new Map(),
           totals: Array(sessions.length).fill(null),
         };

@@ -40,9 +40,11 @@ class TrainingCatalogTest(unittest.TestCase):
             db=self.db,
         )
 
-    def log(self, plan_id, slot_id):
+    def log(self, plan_id, slot_id, **set_values):
         return training.create_training_session(
-            schemas.TrainingSessionCreate(plan_id=plan_id, user_id=1, sets=[{"exercise_id": slot_id, "reps": 5}]),
+            schemas.TrainingSessionCreate(
+                plan_id=plan_id, user_id=1, sets=[{"exercise_id": slot_id, "reps": 5, **set_values}]
+            ),
             db=self.db,
         )
 
@@ -108,6 +110,102 @@ class TrainingCatalogTest(unittest.TestCase):
         training.delete_training_exercise(slot.id, db=self.db)
         self.assertEqual(training.delete_training_exercise_definition(definition.id, db=self.db).status_code, 204)
 
+    def test_substitute_keeps_catalog_identity_and_legacy_snapshot_updates(self):
+        planned = self.add_definition("Kniebeuge")
+        substitute = self.add_definition("Beinpresse")
+        plan = self.add_plan("Plan")
+        slot = self.attach(plan.id, planned.id)
+        logged = self.log(
+            plan.id, slot.id, alternative_exercise_definition_id=substitute.id,
+            alternative_exercise_name="Unbekannte Übung",
+        )
+        self.assertEqual(logged.sets[0].alternative_exercise_name, "Beinpresse")
+        self.assertEqual(len(training.list_training_exercise_definitions(skip=0, limit=500, db=self.db)), 2)
+
+        with self.assertRaises(HTTPException) as referenced:
+            training.delete_training_exercise_definition(substitute.id, db=self.db)
+        self.assertEqual(referenced.exception.status_code, 409)
+
+        training.update_training_exercise_definition(
+            substitute.id, schemas.TrainingExerciseDefinitionUpdate(name="45 Grad Beinpresse"), db=self.db,
+        )
+        notes_only = training.update_training_session(
+            logged.id, schemas.TrainingSessionUpdate(notes="Trainingsnotiz"), db=self.db,
+        )
+        saved = schemas.TrainingSessionRead.model_validate(notes_only).sets[0]
+        self.assertEqual(saved.alternative_exercise_definition_id, substitute.id)
+        self.assertEqual(saved.alternative_exercise_definition.name, "45 Grad Beinpresse")
+        self.assertEqual(saved.alternative_exercise_name, "Beinpresse")
+        updated = training.update_training_session(
+            logged.id, schemas.TrainingSessionUpdate(sets=[
+                {"exercise_id": slot.id, "reps": 6, "alternative_exercise_name": "Beinpresse"},
+            ]), db=self.db,
+        )
+        result, = training.list_training_exercise_results(slot.id, sort="date-desc", limit=20, db=self.db)
+        self.assertEqual(updated.sets[0].reps, 6)
+        self.assertEqual(result["alternative_exercise_definition_id"], substitute.id)
+        self.assertEqual(result["alternative_exercise_definition"].name, "45 Grad Beinpresse")
+
+    def test_substitute_cannot_cross_profiles_use_planned_exercise_or_create_definitions(self):
+        planned = self.add_definition("Kniebeuge")
+        substitute = self.add_definition("Beinpresse")
+        foreign = self.add_definition("Rudern", user_id=2)
+        plan = self.add_plan("Plan")
+        slot = self.attach(plan.id, planned.id)
+        for values in (
+            {"alternative_exercise_definition_id": foreign.id},
+            {"alternative_exercise_definition_id": planned.id},
+            {"alternative_exercise_name": "Kein Katalogeintrag"},
+            {"alternative_exercise_name": "Rudern"},
+        ):
+            with self.subTest(values=values), self.assertRaises(HTTPException) as invalid:
+                self.log(plan.id, slot.id, **values)
+            self.assertEqual(invalid.exception.status_code, 422)
+
+        with self.assertRaises(HTTPException) as invalid_session_owner:
+            training.create_training_session(schemas.TrainingSessionCreate(
+                plan_id=plan.id, user_id=2, sets=[
+                    {"exercise_id": slot.id, "reps": 5, "alternative_exercise_definition_id": substitute.id},
+                ],
+            ), db=self.db)
+        self.assertEqual(invalid_session_owner.exception.status_code, 422)
+
+        logged = self.log(plan.id, slot.id, alternative_exercise_definition_id=substitute.id)
+        with self.assertRaises(HTTPException) as invalid_update:
+            training.update_training_session(logged.id, schemas.TrainingSessionUpdate(user_id=2), db=self.db)
+        self.assertEqual(invalid_update.exception.status_code, 422)
+        self.assertEqual(logged.user_id, 1)
+
+        self.db.expire_all()
+        self.db.info["principal"] = Principal(user_id=1, is_admin=False)
+        with self.assertRaises(HTTPException) as hidden:
+            self.log(plan.id, slot.id, alternative_exercise_definition_id=foreign.id)
+        self.assertEqual(hidden.exception.status_code, 422)
+        self.assertEqual(self.db.query(models.TrainingSession).count(), 1)
+
+    def test_legacy_unlinked_substitute_can_be_retained_but_not_added_to_new_sets(self):
+        planned = self.add_definition("Kniebeuge")
+        plan = self.add_plan("Plan")
+        slot = self.attach(plan.id, planned.id)
+        logged = self.log(plan.id, slot.id)
+        logged.sets[0].alternative_exercise_name = "Historischer Freitext"
+        self.db.commit()
+        updated_set = {"exercise_id": slot.id, "reps": 6, "alternative_exercise_name": "Historischer Freitext"}
+        updated = training.update_training_session(
+            logged.id, schemas.TrainingSessionUpdate(sets=[updated_set]), db=self.db,
+        )
+        self.assertEqual(updated.sets[0].reps, 6)
+        self.assertEqual(updated.sets[0].alternative_exercise_name, "Historischer Freitext")
+        self.assertIsNone(updated.sets[0].alternative_exercise_definition_id)
+
+        with self.assertRaises(HTTPException) as added:
+            training.update_training_session(
+                logged.id, schemas.TrainingSessionUpdate(sets=[updated_set, updated_set]), db=self.db,
+            )
+        self.assertEqual(added.exception.status_code, 422)
+        self.assertEqual(len(updated.sets), 1)
+        self.assertEqual(self.db.query(models.TrainingExerciseDefinition).count(), 1)
+
     def test_catalog_definitions_cannot_be_read_or_linked_across_profiles(self):
         own_definition = self.add_definition("Kniebeuge")
         foreign_definition = self.add_definition("Rudern", user_id=2)
@@ -131,11 +229,12 @@ class TrainingCatalogTest(unittest.TestCase):
 
     def test_deleting_profile_also_cleans_up_its_catalog_and_logged_slots(self):
         definition = self.add_definition("Kniebeuge")
+        substitute = self.add_definition("Beinpresse")
         other_definition = self.add_definition("Rudern", user_id=2)
         other_id = other_definition.id
         plan = self.add_plan("Plan")
         slot = self.attach(plan.id, definition.id)
-        self.log(plan.id, slot.id)
+        self.log(plan.id, slot.id, alternative_exercise_definition_id=substitute.id)
         training.delete_training_exercise(slot.id, db=self.db)
 
         self.assertEqual(users.delete_user(1, db=self.db).status_code, 204)

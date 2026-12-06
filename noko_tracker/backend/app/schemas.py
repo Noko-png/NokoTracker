@@ -1210,6 +1210,7 @@ TrainingAlternativeExerciseName = Annotated[
 
 class TrainingSessionSetBase(BaseModel):
     exercise_id: int
+    alternative_exercise_definition_id: Optional[int] = Field(None, gt=0)
     alternative_exercise_name: TrainingAlternativeExerciseName = None
     set_index: int = Field(1, ge=1)
     weight_kg: float = Field(0.0, ge=0)
@@ -1228,6 +1229,7 @@ class TrainingSessionSetCreate(TrainingSessionSetBase):
 
 class TrainingSessionSetUpdate(BaseModel):
     exercise_id: Optional[int] = None
+    alternative_exercise_definition_id: Optional[int] = Field(None, gt=0)
     alternative_exercise_name: TrainingAlternativeExerciseName = None
     set_index: Optional[int] = Field(None, ge=1)
     weight_kg: Optional[float] = Field(None, ge=0)
@@ -1244,6 +1246,7 @@ class TrainingSessionSetRead(TrainingSessionSetBase, ORMBase):
     id: int
     session_id: int
     exercise: TrainingExerciseRead
+    alternative_exercise_definition: TrainingExerciseDefinitionRead | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -1288,6 +1291,8 @@ class TrainingExerciseResultRead(BaseModel):
     trained_at: datetime
     exercise_id: int
     exercise_name: str
+    alternative_exercise_definition_id: Optional[int] = None
+    alternative_exercise_definition: TrainingExerciseDefinitionRead | None = None
     alternative_exercise_name: TrainingAlternativeExerciseName = None
     set_index: int
     weight_kg: float
