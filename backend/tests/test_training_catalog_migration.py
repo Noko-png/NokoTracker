@@ -50,7 +50,10 @@ class TrainingCatalogMigrationTest(unittest.TestCase):
             """)
 
             migrate_training_exercise_catalog(connection)
+            self.assertEqual(connection.execute("SELECT DISTINCT default_set_count FROM training_exercises").fetchall(), [(3,)])
+            connection.execute("UPDATE training_exercises SET default_set_count=5 WHERE id=21")
             migrate_training_exercise_catalog(connection)
+            self.assertEqual(connection.execute("SELECT default_set_count FROM training_exercises WHERE id=21").fetchone(), (5,))
 
             self.assertEqual(connection.execute("""
                 SELECT name, user_id FROM training_exercise_definitions ORDER BY id

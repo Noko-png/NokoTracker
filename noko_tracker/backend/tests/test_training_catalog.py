@@ -1,6 +1,7 @@
 import unittest
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -79,6 +80,26 @@ class TrainingCatalogTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as duplicate:
             self.add_definition("kniebeuge")
         self.assertEqual(duplicate.exception.status_code, 409)
+
+    def test_default_set_count_is_saved_per_plan_slot_without_changing_logged_sets(self):
+        definition = self.add_definition("Kniebeuge")
+        first = self.add_plan("Plan A", exercises=[
+            {"exercise_definition_id": definition.id, "default_set_count": 4},
+        ])
+        second = self.add_plan("Plan B")
+        slot = self.attach(second.id, definition.id)
+        self.assertEqual(slot.default_set_count, 3)
+        recorded = self.log(second.id, slot.id)
+
+        updated = training.update_training_exercise(
+            slot.id, schemas.TrainingExerciseUpdate(default_set_count=6), db=self.db,
+        )
+        self.assertEqual(schemas.TrainingPlanRead.model_validate(first).exercises[0].default_set_count, 4)
+        self.assertEqual(schemas.TrainingExerciseRead.model_validate(updated).default_set_count, 6)
+        self.assertEqual([(row.exercise_id, row.reps) for row in recorded.sets], [(slot.id, 5)])
+        for invalid in (None, False, 0, 101, 2.5):
+            with self.subTest(count=invalid), self.assertRaises(ValidationError):
+                schemas.TrainingExerciseUpdate(default_set_count=invalid)
 
     def test_removing_logged_plan_slot_preserves_history_and_blocks_new_sets(self):
         definition = self.add_definition("Kniebeuge")

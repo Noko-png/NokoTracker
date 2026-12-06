@@ -601,6 +601,7 @@ export type TrainingExercise = {
   exercise_definition_id?: number | null;
   exercise_definition?: TrainingExerciseDefinition | null;
   archived?: boolean;
+  default_set_count?: number;
   name: string;
   notes?: string | null;
   position: number;
@@ -612,11 +613,13 @@ export type TrainingExerciseCreate = (
   | { name: string; exercise_definition_id?: never }
   | { name?: never; exercise_definition_id: number }
 ) & {
+  default_set_count?: number;
   notes?: string | null;
   position?: number;
 };
 
 export type TrainingExerciseUpdate = {
+  default_set_count?: number;
   exercise_definition_id?: number;
   name?: string;
   notes?: string | null;

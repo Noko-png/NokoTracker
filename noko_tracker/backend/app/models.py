@@ -635,6 +635,7 @@ class TrainingExercise(TimestampMixin, Base):
     name = Column(String(200), nullable=False, index=True)
     notes = Column(Text, nullable=True)
     position = Column(Integer, default=0, nullable=False, index=True)
+    default_set_count = Column(Integer, default=3, server_default="3", nullable=False)
     exercise_definition_id = Column(
         Integer, ForeignKey("training_exercise_definitions.id", ondelete="RESTRICT"), nullable=True, index=True
     )
@@ -650,6 +651,10 @@ class TrainingExercise(TimestampMixin, Base):
 
     __table_args__ = (
         CheckConstraint("position >= 0", name="ck_training_exercise_position_non_negative"),
+        CheckConstraint(
+            "typeof(default_set_count) = 'integer' AND default_set_count BETWEEN 1 AND 100",
+            name="ck_training_exercise_default_set_count",
+        ),
     )
 
     @property

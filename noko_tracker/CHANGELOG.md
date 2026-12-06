@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.57
+
+- Die Anzahl der Standardsätze lässt sich je Übung im Trainingsplan festlegen. Beim Start einer Einheit legt das Trainingslog die passenden Satzzeilen an.
+
 ## 3.1.56
 
 - Beim Übungstausch im Trainingslog stehen Übungen aus den Stammdaten zur Auswahl. Die Übungsauswertung ordnet Ersatzsätze der tatsächlich ausgeführten Übung zu und kennzeichnet den Tausch.

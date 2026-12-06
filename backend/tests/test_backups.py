@@ -534,12 +534,13 @@ class BackupTest(unittest.TestCase):
                     self.assertEqual((definition.name, definition.user_id), ("Kniebeuge", user_id))
                     self.assertEqual((exercise.exercise_definition_id, exercise.notes, exercise.archived),
                                      (definition.id, "Planhinweis", False))
+                    self.assertEqual(exercise.default_set_count, 3)
                     self.assertEqual((set_row.exercise_id, set_row.weight_kg, set_row.reps),
                                      (exercise.id, 50, 10))
 
     def test_training_catalog_references_follow_partial_import_id_mapping(self):
         source = self.source_with_data()
-        self.execute(source, "UPDATE training_exercises SET archived=1")
+        self.execute(source, "UPDATE training_exercises SET archived=1, default_set_count=7")
         self.matching_profile()
         with Session(self.engine) as db:
             db.add(models.TrainingExerciseDefinition(id=1, name="Andere Übung", user_id=42))
@@ -552,6 +553,7 @@ class BackupTest(unittest.TestCase):
             self.assertEqual((definition.name, definition.user_id), ("Kniebeuge", 42))
             self.assertEqual(exercise.exercise_definition_id, definition.id)
             self.assertTrue(exercise.archived)
+            self.assertEqual(exercise.default_set_count, 7)
 
     def test_training_alternative_reference_roundtrips_with_its_snapshot(self):
         source = self.source_with_data()

@@ -123,6 +123,8 @@ Unter **Kalender > Erstellen > Trainingsserie** einen Trainingsplan, Startdatum 
 
 Unter **Stammdaten verwalten > Übungen** legst du Übungen an. Unter **Stammdaten verwalten > Trainingspläne** ordnest du dieselbe Übung bei Bedarf mehreren Plänen zu. Die Übungsauswertung fasst ihre Ergebnisse aus allen Plänen zusammen.
 
+Mit **Standardsätze** legst du pro Planübung fest, wie viele Satzzeilen beim Start einer Einheit erscheinen. Die Anzahl lässt sich auch bei bereits zugeordneten Übungen bearbeiten.
+
 Mit **Tauschen** wählst du beim Loggen eine andere Übung aus den Stammdaten. Unter dem Log findest du die **Trainingsauswertung** für ganze Einheiten und die **Übungsauswertung** mit den Sätzen der tatsächlich ausgeführten Übung.
 
 **Training** zeigt die naechsten offenen Termine und bietet ebenfalls **Trainingsserie planen**. Mit **Skip / 1 Tag Pause** wird vor dem ausgewaehlten Training ein zusaetzlicher Pausentag eingefuegt. Dieses Training und alle folgenden Termine derselben Serie verschieben sich um einen Tag. Fuer eine weitere Pause erneut skippen. Die zuletzt eingefuegte Pause kann mit **Rueckgaengig** zurueckgenommen werden. Andere Kalendertermine bleiben erhalten.

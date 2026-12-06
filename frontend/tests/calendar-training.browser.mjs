@@ -126,6 +126,12 @@ async function exerciseCatalogIsShared(plans) {
   const master = ".training-exercise-master";
   const editor = master + " form";
   const assignment = ".training-plan-assignment-form";
+  const sessionForm = ".training-session-form";
+  const plannedRow = (title) => `Array.from(document.querySelectorAll('.training-subform .training-exercise-row'))
+    .find(row => row.querySelector('strong')?.textContent === ${JSON.stringify(title)})`;
+  const plannedSetRows = (title) => `Array.from(document.querySelectorAll('${sessionForm} .training-set-group'))
+    .find(group => group.querySelector('.training-set-title strong')?.textContent === ${JSON.stringify(title)})
+    ?.querySelectorAll('.training-set-row')`;
   const name = "Band-Seitheben";
   const newName = "Seitheben mit Band";
   const definitions = () => request("/training/exercise-definitions?user_id=1");
@@ -150,10 +156,12 @@ async function exerciseCatalogIsShared(plans) {
   await clickText(sidebar, "Trainingspläne");
   await waitFor(`!!(${field(assignment, "Trainingsplan")}) && !!(${field(assignment, "Übung")})`);
   const assignedSlots = [];
-  for (const plan of plans) {
+  for (const [index, plan] of plans.entries()) {
+    const defaultSetCount = [4, 2][index];
     await fill(assignment, "Trainingsplan", String(plan.id));
     await waitFor(`Array.from((${field(assignment, "Übung")}).options).some(option => option.value === '${definition.id}')`);
     await fill(assignment, "Übung", String(definition.id));
+    await fill(assignment, "Standardsätze", String(defaultSetCount));
     await clickText(assignment, "Übung zuordnen");
     await waitFor(async () => (await currentPlans()).find((item) => item.id === plan.id)?.exercises
       .some((exercise) => exercise.exercise_definition_id === definition.id));
@@ -161,6 +169,7 @@ async function exerciseCatalogIsShared(plans) {
     const assigned = updatedPlan.exercises.find((exercise) => exercise.exercise_definition_id === definition.id);
     assert.equal(assigned.exercise_definition.id, definition.id);
     assert.equal(assigned.name, name);
+    assert.equal(assigned.default_set_count, defaultSetCount);
     assert.ok(updatedPlan.exercises.some((exercise) => exercise.id === plan.exercises[0].id),
       "Adding a catalog exercise preserves the existing plan slot");
     assignedSlots.push(assigned);
@@ -169,6 +178,36 @@ async function exerciseCatalogIsShared(plans) {
   }
   assert.notEqual(assignedSlots[0].id, assignedSlots[1].id);
   assert.equal((await definitions()).filter((exercise) => exercise.name === name).length, 1);
+
+  await clickText(".nav-list", "Training");
+  await fill(sessionForm, "Trainingsplan", String(plans[1].id));
+  const draftedRows = `(${plannedSetRows(name)})`;
+  await waitFor(`${draftedRows}?.length === 2`);
+  const draftedReps = `Array.from(${draftedRows}[0].querySelectorAll('label'))
+    .find(label => label.querySelector('span')?.textContent === 'Wdh.').querySelector('input')`;
+  await evaluate(`(() => {
+    const input = ${draftedReps};
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "7");
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitFor(`${draftedReps}.value === "7"`);
+
+  await clickText(sidebar, "Trainingspläne");
+  const editCount = `(${plannedRow(name)})?.querySelector('[title="Standardsätze bearbeiten"]')`;
+  await waitFor(`!!(${editCount})`);
+  await evaluate(`(${editCount}).click()`);
+  const countForm = ".training-standard-sets-form";
+  assert.equal(await evaluate(`(${field(countForm, "Standardsätze")}).value`), "2");
+  await fill(countForm, "Standardsätze", "5");
+  await clickText(countForm, "Speichern");
+  await waitFor(`(${plannedRow(name)})?.textContent.includes("5 Standardsätze") && !document.querySelector('${countForm}')`);
+
+  await clickText(".nav-list", "Training");
+  await waitFor(`${draftedRows}?.length === 2 && ${draftedReps}.value === "7"`);
+  await fill(sessionForm, "Trainingsplan", String(plans[0].id));
+  await waitFor(`${draftedRows}?.length === 4`);
+  await fill(sessionForm, "Trainingsplan", String(plans[1].id));
+  await waitFor(`${draftedRows}?.length === 5 && ${draftedReps}.value === ""`);
 
   await clickText(sidebar, "Übungen");
   const edit = `(${catalogRow(name)})?.querySelector('[title="Übung bearbeiten"]')`;
@@ -185,6 +224,7 @@ async function exerciseCatalogIsShared(plans) {
     assert.equal(renamed.exercise_definition_id, definition.id);
     assert.equal(renamed.exercise_definition.name, newName);
     assert.equal(renamed.name, newName);
+    assert.equal(renamed.default_set_count, [4, 5][index]);
     await request("/training/sessions", "POST", {
       trained_at: `${dateAfter(-30 - index)}T12:00:00`,
       plan_id: plan.id, user_id: 1,
@@ -232,7 +272,7 @@ try {
     });
     const planB = await request("/training/plans", "POST", {
       name: "Oberkörper", user_id: 1,
-      exercises: [{ name: "Bankdrücken", position: 0 }],
+      exercises: [{ name: "Bankdrücken", position: 0, default_set_count: 4 }],
     });
     const alternative = "Kurzhanteldrücken";
     const alternativeDefinition = await request("/training/exercise-definitions", "POST", {
@@ -320,6 +360,7 @@ try {
     assert.equal(await evaluate(`${field(sessionForm, "Trainingsplan")}.value`), String(planB.id));
     assert.equal(await evaluate(`${field(sessionForm, "Datum")}.value`), dateAfter(2));
     assert.equal(await evaluate("document.querySelector('.training-set-title strong').textContent"), plannedExercise.name);
+    assert.equal(await evaluate(`document.querySelectorAll('${exerciseGroup} .training-set-row').length`), 4);
     await click(`${exerciseGroup} button[title="Übung tauschen"]`);
     await waitFor(`(${alternativeField})?.tagName === "SELECT"`);
     const offeredAlternatives = await evaluate(`Array.from((${alternativeField}).options).filter(option => option.value).map(option => Number(option.value))`);
@@ -512,7 +553,7 @@ try {
     assert.equal((await request("/training/sessions")).length, 6);
     await exerciseCatalogIsShared([planA, planB]);
     assert.deepEqual(browserErrors, []);
-    console.log("PASS " + width + "px: calendar training, catalog-only substitutions, restored drafts, separate training and exercise analysis, history filters");
+    console.log("PASS " + width + "px: calendar training, plan-specific default set counts, draft preservation, catalog substitutions and history");
     await send("Page.navigate", { url: "about:blank" });
   }
 } finally {

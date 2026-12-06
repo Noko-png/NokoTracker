@@ -84,7 +84,7 @@ def add_plan_exercise(
     definition = resolve_exercise_definition(db, plan, data.exercise_definition_id, data.name)
     exercise = models.TrainingExercise(
         plan=plan, exercise_definition=definition,
-        name=definition.name, notes=data.notes, position=position,
+        name=definition.name, notes=data.notes, position=position, default_set_count=data.default_set_count,
     )
     db.add(exercise)
     return exercise
@@ -397,7 +397,7 @@ def update_training_exercise(
             db, exercise.plan, exercise_in.exercise_definition_id, exercise_in.name
         )
         exercise.name = exercise.exercise_definition.name
-    for field in ("notes", "position"):
+    for field in ("notes", "position", "default_set_count"):
         if field in exercise_in.model_fields_set:
             setattr(exercise, field, getattr(exercise_in, field))
     db.commit()

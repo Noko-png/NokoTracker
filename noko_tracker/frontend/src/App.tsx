@@ -220,6 +220,7 @@ import {
   updateRecipeIngredient,
   updateStorageLocation,
   updateTrainingPlan,
+  updateTrainingExercise,
   updateTrainingExerciseDefinition,
   updateUser,
   updateCalendarEvent,
@@ -480,6 +481,7 @@ type TrainingPlanForm = {
 type TrainingExerciseForm = {
   plan_id: string;
   exercise_definition_id: string;
+  default_set_count: string;
   notes: string;
 };
 
@@ -611,7 +613,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.56";
+const appVersion = "3.1.57";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -771,9 +773,13 @@ const initialTrainingPlanForm: TrainingPlanForm = {
   name: "",
 };
 
+const defaultTrainingSetCount = 3;
+const maxTrainingSetCount = 100;
+
 const initialTrainingExerciseForm: TrainingExerciseForm = {
   plan_id: "",
   exercise_definition_id: "",
+  default_set_count: String(defaultTrainingSetCount),
   notes: "",
 };
 
@@ -782,8 +788,6 @@ const initialTrainingSessionForm: TrainingSessionForm = {
   date: getLocalDate(),
   sets: [],
 };
-
-const defaultTrainingSetCount = 3;
 
 function createTrainingSetForm(
   exercise: TrainingExercise,
@@ -798,18 +802,28 @@ function createTrainingSetForm(
   };
 }
 
+function validTrainingSetCount(count: number) {
+  return Number.isInteger(count) && count >= 1 && count <= maxTrainingSetCount;
+}
+
+function trainingSetCount(exercise: TrainingExercise) {
+  const count = exercise.default_set_count ?? defaultTrainingSetCount;
+  return validTrainingSetCount(count) ? count : defaultTrainingSetCount;
+}
+
+function createPlannedTrainingSets(exercise: TrainingExercise) {
+  return Array.from({ length: trainingSetCount(exercise) }, (_, index) =>
+    createTrainingSetForm(exercise, index),
+  );
+}
+
 function createTrainingSessionFormForPlan(
   plan?: TrainingPlan | null,
 ): TrainingSessionForm {
   return {
     ...initialTrainingSessionForm,
     plan_id: plan ? String(plan.id) : "",
-    sets:
-      plan?.exercises.flatMap((exercise) =>
-        Array.from({ length: defaultTrainingSetCount }, (_, index) =>
-          createTrainingSetForm(exercise, index),
-        ),
-      ) ?? [],
+    sets: plan?.exercises.flatMap(createPlannedTrainingSets) ?? [],
   };
 }
 
@@ -3834,9 +3848,14 @@ export default function App() {
     event.preventDefault();
     const planId = Number(trainingExerciseForm.plan_id);
     const definitionId = Number(trainingExerciseForm.exercise_definition_id);
+    const defaultSetCount = Number(trainingExerciseForm.default_set_count);
     const plan = trainingPlans.find((item) => item.id === planId);
     if (!plan || !trainingExerciseDefinitions.some((exercise) => exercise.id === definitionId)) {
       setApiError("Bitte einen Trainingsplan und eine Übung auswählen.");
+      return;
+    }
+    if (!validTrainingSetCount(defaultSetCount)) {
+      setApiError(`Bitte eine ganze Anzahl von 1 bis ${maxTrainingSetCount} Standardsätzen eingeben.`);
       return;
     }
 
@@ -3845,6 +3864,7 @@ export default function App() {
       const position = plan.exercises.reduce((last, exercise) => Math.max(last, exercise.position), -1) + 1;
       const exercise = await createTrainingExercise(planId, {
         exercise_definition_id: definitionId,
+        default_set_count: defaultSetCount,
         notes: optionalText(trainingExerciseForm.notes),
         position,
       });
@@ -3856,12 +3876,7 @@ export default function App() {
         form.plan_id === String(planId)
           ? {
               ...form,
-              sets: [
-                ...form.sets,
-                ...Array.from({ length: defaultTrainingSetCount }, (_, index) =>
-                  createTrainingSetForm(exercise, index),
-                ),
-              ],
+              sets: [...form.sets, ...createPlannedTrainingSets(exercise)],
             }
           : form,
       );
@@ -3869,6 +3884,27 @@ export default function App() {
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "API-Fehler");
     }
+  }
+
+  async function saveTrainingExerciseSetCount(exercise: TrainingExercise, count: number) {
+    return runAction(async () => {
+      const updated = await updateTrainingExercise(exercise.id, { default_set_count: count });
+      setTrainingSessionForm((form) => {
+        if (form.plan_id !== String(exercise.plan_id)) return form;
+        const exerciseId = String(exercise.id);
+        const currentSets = form.sets.filter((set) => set.exercise_id === exerciseId);
+        // A plan change can resize the generated rows in an otherwise untouched draft.
+        if (currentSets.length !== trainingSetCount(exercise) ||
+            currentSets.some((set, index) => set.set_index !== String(index + 1) ||
+              set.reps !== "" || set.weight_kg !== 0 || set.notes !== "")) {
+          return form;
+        }
+        const firstIndex = form.sets.findIndex((set) => set.exercise_id === exerciseId);
+        const sets = form.sets.filter((set) => set.exercise_id !== exerciseId);
+        sets.splice(firstIndex, 0, ...createPlannedTrainingSets(updated));
+        return { ...form, sets };
+      });
+    });
   }
 
   async function removeTrainingExercise(exerciseId: number) {
@@ -4579,6 +4615,7 @@ export default function App() {
               />
             ) : activeMasterDataTab === "training" ? (
               <TrainingPlanningPanel
+                key={userId}
                 editingPlanId={editingTrainingPlanId}
                 exerciseDefinitions={trainingExerciseDefinitions}
                 exerciseForm={trainingExerciseForm}
@@ -4589,6 +4626,7 @@ export default function App() {
                 onEditPlan={startEditingTrainingPlan}
                 onExerciseFormChange={setTrainingExerciseForm}
                 onExerciseSubmit={submitTrainingExercise}
+                onSaveSetCount={saveTrainingExerciseSetCount}
                 onManageExercises={() => selectMasterDataTab("exercises")}
                 onPlanFormChange={setTrainingPlanForm}
                 onPlanSubmit={submitTrainingPlan}
@@ -5698,6 +5736,7 @@ function TrainingPlanningPanel({
   onEditPlan,
   onExerciseFormChange,
   onExerciseSubmit,
+  onSaveSetCount,
   onManageExercises,
   onPlanFormChange,
   onPlanSubmit,
@@ -5716,6 +5755,7 @@ function TrainingPlanningPanel({
   onEditPlan: (plan: TrainingPlan) => void;
   onExerciseFormChange: (value: TrainingExerciseForm) => void;
   onExerciseSubmit: (event: FormEvent) => void;
+  onSaveSetCount: (exercise: TrainingExercise, count: number) => Promise<boolean>;
   onManageExercises: () => void;
   onPlanFormChange: (value: TrainingPlanForm) => void;
   onPlanSubmit: (event: FormEvent) => void;
@@ -5724,6 +5764,8 @@ function TrainingPlanningPanel({
   selectedPlanId: string;
   sessions: TrainingSession[];
 }) {
+  const [setCountEdit, setSetCountEdit] = useState<{ exerciseId: number; value: string } | null>(null);
+  const [savingSetCount, setSavingSetCount] = useState(false);
   const selectedPlan =
     plans.find((plan) => String(plan.id) === selectedPlanId) ?? null;
   const exercisePlan =
@@ -5735,6 +5777,18 @@ function TrainingPlanningPanel({
     () => sortTrainingSessionsNewestFirst(sessions).slice(5),
     [sessions],
   );
+
+  async function submitSetCount(event: FormEvent, exercise: TrainingExercise, value: string) {
+    event.preventDefault();
+    const count = Number(value);
+    if (savingSetCount || !validTrainingSetCount(count)) return;
+    setSavingSetCount(true);
+    try {
+      if (await onSaveSetCount(exercise, count)) setSetCountEdit(null);
+    } finally {
+      setSavingSetCount(false);
+    }
+  }
 
   return (
     <div className="training-page training-master-page">
@@ -5775,12 +5829,13 @@ function TrainingPlanningPanel({
                   <label>
                     <span>Trainingsplan</span>
                     <select
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        setSetCountEdit(null);
                         onExerciseFormChange({
                           ...exerciseForm,
                           plan_id: event.target.value,
-                        })
-                      }
+                        });
+                      }}
                       value={
                         exerciseForm.plan_id ||
                         (exercisePlan ? String(exercisePlan.id) : "")
@@ -5807,6 +5862,15 @@ function TrainingPlanningPanel({
                       ))}
                     </select>
                   </label>
+                  <NumberInput
+                    label="Standardsätze"
+                    max={String(maxTrainingSetCount)}
+                    min="1"
+                    onChange={(default_set_count) => onExerciseFormChange({ ...exerciseForm, default_set_count })}
+                    required
+                    step="1"
+                    value={exerciseForm.default_set_count}
+                  />
                   <label>
                     <span>Notiz für diesen Plan</span>
                     <textarea
@@ -5833,22 +5897,63 @@ function TrainingPlanningPanel({
 
                 <div className="training-exercise-list compact">
                   {exercisePlan?.exercises.length ? (
-                    exercisePlan.exercises.map((exercise) => (
-                      <div className="training-exercise-row" key={exercise.id}>
-                        <div>
-                          <strong>{exercise.name}</strong>
-                          {exercise.notes && <span>{exercise.notes}</span>}
+                    exercisePlan.exercises.map((exercise) => {
+                      const count = trainingSetCount(exercise);
+                      const edit = setCountEdit?.exerciseId === exercise.id ? setCountEdit : null;
+                      return (
+                        <div className="training-exercise-row" key={exercise.id}>
+                          <div>
+                            <strong>{exercise.name}</strong>
+                            <span>{count} {count === 1 ? "Standardsatz" : "Standardsätze"}</span>
+                            {exercise.notes && <span>{exercise.notes}</span>}
+                          </div>
+                          <div className="row-actions">
+                            <button
+                              className="icon-button"
+                              disabled={savingSetCount}
+                              onClick={() => setSetCountEdit({ exerciseId: exercise.id, value: String(count) })}
+                              title="Standardsätze bearbeiten"
+                              type="button"
+                            >
+                              <Pencil size={16} />
+                            </button>
+                            <button
+                              className="icon-button danger"
+                              disabled={savingSetCount}
+                              onClick={() => onDeleteExercise(exercise.id)}
+                              title="Aus Trainingsplan entfernen"
+                              type="button"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                          {edit && (
+                            <form
+                              className="form-grid single-column training-standard-sets-form full-width"
+                              onSubmit={(event) => void submitSetCount(event, exercise, edit.value)}
+                            >
+                              <NumberInput
+                                label="Standardsätze"
+                                max={String(maxTrainingSetCount)}
+                                min="1"
+                                onChange={(value) => setSetCountEdit({ ...edit, value })}
+                                required
+                                step="1"
+                                value={edit.value}
+                              />
+                              <div className="form-actions">
+                                <button className="button secondary" disabled={savingSetCount} onClick={() => setSetCountEdit(null)} type="button">
+                                  Abbrechen
+                                </button>
+                                <button className="button primary" disabled={savingSetCount} type="submit">
+                                  Speichern
+                                </button>
+                              </div>
+                            </form>
+                          )}
                         </div>
-                        <button
-                          className="icon-button danger"
-                          onClick={() => onDeleteExercise(exercise.id)}
-                          title="Aus Trainingsplan entfernen"
-                          type="button"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    ))
+                      );
+                    })
                   ) : (
                     <EmptyState label="Noch keine Übungen zugeordnet" />
                   )}
@@ -14909,6 +15014,7 @@ function ModalBackdrop({
 function TextInput({
   inputMode,
   label,
+  max,
   maxLength,
   min,
   onChange,
@@ -14929,6 +15035,7 @@ function TextInput({
       | "text"
       | "url";
   label: string;
+  max?: string;
   maxLength?: number;
   min?: string;
   onChange: (value: string) => void;
@@ -14944,6 +15051,7 @@ function TextInput({
       <span>{label}</span>
       <input
         inputMode={inputMode}
+        max={max}
         maxLength={maxLength}
         min={min}
         onChange={(event) => onChange(event.target.value)}
@@ -15009,6 +15117,7 @@ function ProductUnitFields({ allowExistingConversion = false, form, onChange, pr
 
 function NumberInput({
   label,
+  max,
   min,
   onChange,
   required,
@@ -15016,6 +15125,7 @@ function NumberInput({
   value,
 }: {
   label: string;
+  max?: string;
   min?: string;
   onChange: (value: string) => void;
   required?: boolean;
@@ -15025,6 +15135,7 @@ function NumberInput({
   return (
     <TextInput
       label={label}
+      max={max}
       min={min}
       onChange={onChange}
       required={required}

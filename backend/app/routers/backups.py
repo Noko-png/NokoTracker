@@ -41,7 +41,7 @@ CALENDAR_OPTIONAL_COLUMNS = {
 TRAINING_ALTERNATIVE_COLUMN = "alternative_exercise_name"
 TRAINING_ALTERNATIVE_REFERENCE = "alternative_exercise_definition_id"
 TRAINING_CATALOG_TABLE = "training_exercise_definitions"
-TRAINING_CATALOG_COLUMNS = {"exercise_definition_id", "archived"}
+TRAINING_CATALOG_COLUMNS = {"exercise_definition_id", "archived", "default_set_count"}
 MAX_SQLITE_VALUE_BYTES = 12 * 1024 * 1024
 
 TRAINING_TABLES = {
@@ -213,6 +213,12 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                     )
                 if table.name == "training_session_sets" and TRAINING_ALTERNATIVE_COLUMN in columns:
                     validate_training_alternatives(connection)
+                if table.name == "training_exercises" and "default_set_count" in columns and connection.execute("""
+                    SELECT 1 FROM training_exercises
+                    WHERE typeof(default_set_count) != 'integer' OR default_set_count NOT BETWEEN 1 AND 100
+                    LIMIT 1
+                """).fetchone():
+                    raise ValueError("Die Sicherung enthält eine ungültige Anzahl an Standardsätzen.")
                 if table.name == "product_units":
                     conversion_columns = [name if name in columns else "NULL" for name in (
                         "default_conversion_quantity", "default_conversion_unit",

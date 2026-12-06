@@ -1094,6 +1094,7 @@ class WeightEntryRead(WeightEntryBase, ORMBase):
 
 
 TrainingExerciseName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+TrainingDefaultSetCount = Annotated[int, Field(ge=1, le=100, strict=True)]
 
 
 class TrainingExerciseDefinitionBase(BaseModel):
@@ -1128,6 +1129,7 @@ class TrainingExerciseCreate(BaseModel):
     name: TrainingExerciseName | None = None
     notes: Optional[str] = None
     position: int = Field(0, ge=0)
+    default_set_count: TrainingDefaultSetCount = 3
 
     @model_validator(mode="after")
     def validate_exercise(self):
@@ -1141,11 +1143,14 @@ class TrainingExerciseUpdate(BaseModel):
     name: TrainingExerciseName | None = None
     notes: Optional[str] = None
     position: Optional[int] = Field(None, ge=0)
+    default_set_count: TrainingDefaultSetCount | None = None
 
     @model_validator(mode="after")
     def validate_updates(self):
         if any(field in self.model_fields_set and getattr(self, field) is None for field in ("exercise_definition_id", "name", "position")):
             raise ValueError("Übung und Position müssen angegeben sein.")
+        if "default_set_count" in self.model_fields_set and self.default_set_count is None:
+            raise ValueError("Bitte die Anzahl der Standardsätze angeben.")
         return self
 
 
@@ -1155,6 +1160,7 @@ class TrainingExerciseRead(ORMBase):
     name: str = Field(validation_alias=AliasChoices("resolved_name", "name"))
     notes: Optional[str] = None
     position: int
+    default_set_count: TrainingDefaultSetCount = 3
     exercise_definition_id: Optional[int] = None
     exercise_definition: TrainingExerciseDefinitionRead | None = None
     archived: bool = False

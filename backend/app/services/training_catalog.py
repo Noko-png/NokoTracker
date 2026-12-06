@@ -96,6 +96,11 @@ def migrate_training_exercise_catalog(connection: sqlite3.Connection) -> None:
         """)
     if "archived" not in columns:
         connection.execute("ALTER TABLE training_exercises ADD COLUMN archived BOOLEAN NOT NULL DEFAULT 0")
+    if "default_set_count" not in columns:
+        connection.execute("""
+            ALTER TABLE training_exercises ADD COLUMN default_set_count INTEGER NOT NULL DEFAULT 3
+                CHECK (typeof(default_set_count) = 'integer' AND default_set_count BETWEEN 1 AND 100)
+        """)
     connection.execute("""
         CREATE INDEX IF NOT EXISTS ix_training_exercises_exercise_definition_id
         ON training_exercises(exercise_definition_id)
