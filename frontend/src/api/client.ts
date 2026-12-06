@@ -581,9 +581,26 @@ export type WeightEntryCreate = {
 
 export type WeightEntryUpdate = Partial<WeightEntryCreate>;
 
+export type TrainingExerciseDefinition = {
+  id: number;
+  name: string;
+  notes?: string | null;
+  user_id?: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TrainingExerciseDefinitionValues = {
+  name: string;
+  notes?: string | null;
+};
+
 export type TrainingExercise = {
   id: number;
   plan_id: number;
+  exercise_definition_id?: number | null;
+  exercise_definition?: TrainingExerciseDefinition | null;
+  archived?: boolean;
   name: string;
   notes?: string | null;
   position: number;
@@ -591,13 +608,20 @@ export type TrainingExercise = {
   updated_at: string;
 };
 
-export type TrainingExerciseCreate = {
-  name: string;
+export type TrainingExerciseCreate = (
+  | { name: string; exercise_definition_id?: never }
+  | { name?: never; exercise_definition_id: number }
+) & {
   notes?: string | null;
   position?: number;
 };
 
-export type TrainingExerciseUpdate = Partial<TrainingExerciseCreate>;
+export type TrainingExerciseUpdate = {
+  exercise_definition_id?: number;
+  name?: string;
+  notes?: string | null;
+  position?: number;
+};
 
 export type TrainingPlan = {
   id: number;
@@ -1214,6 +1238,33 @@ export function updateTrainingPlan(id: number, plan: TrainingPlanUpdate) {
 
 export function deleteTrainingPlan(id: number) {
   return request<void>(`/training/plans/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export function getAllTrainingExerciseDefinitions(userId: number) {
+  return loadAllPages((skip, limit) => {
+    const params = new URLSearchParams({ skip: String(skip), limit: String(limit), user_id: String(userId) });
+    return request<TrainingExerciseDefinition[]>(`/training/exercise-definitions?${params}`);
+  });
+}
+
+export function createTrainingExerciseDefinition(userId: number, values: TrainingExerciseDefinitionValues) {
+  return request<TrainingExerciseDefinition>("/training/exercise-definitions", {
+    method: "POST",
+    body: { ...values, user_id: userId },
+  });
+}
+
+export function updateTrainingExerciseDefinition(id: number, values: TrainingExerciseDefinitionValues) {
+  return request<TrainingExerciseDefinition>(`/training/exercise-definitions/${id}`, {
+    method: "PATCH",
+    body: values,
+  });
+}
+
+export function deleteTrainingExerciseDefinition(id: number) {
+  return request<void>(`/training/exercise-definitions/${id}`, {
     method: "DELETE",
   });
 }

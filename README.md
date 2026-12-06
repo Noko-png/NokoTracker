@@ -119,11 +119,13 @@ Grenzen: maximal 2 MB und 500 VEVENT-Komponenten je Import; maximal 2000 Vorkomm
 
 ## Dynamische Trainingsserien im Kalender
 
-Unter **Kalender > Erstellen > Trainingsserie** einen Trainingsplan, Startdatum und Uhrzeit waehlen. Die Wiederholung **Trainingsrhythmus** erlaubt beispielsweise **2 Trainingstage, 1 Pausentag**. Die Serie laeuft unabhaengig von Wochentagen weiter; Vorschau und optionales Enddatum helfen bei der Planung. Ein vorhandener Trainingsplan mit Uebungen laesst sich unter **Stammdaten > Training** anlegen.
+Unter **Kalender > Erstellen > Trainingsserie** einen Trainingsplan, Startdatum und Uhrzeit waehlen. Die Wiederholung **Trainingsrhythmus** erlaubt beispielsweise **2 Trainingstage, 1 Pausentag**. Die Serie laeuft unabhaengig von Wochentagen weiter; Vorschau und optionales Enddatum helfen bei der Planung.
+
+Unter **Stammdaten verwalten > Übungen** legst du Übungen an. Unter **Stammdaten verwalten > Trainingspläne** ordnest du dieselbe Übung bei Bedarf mehreren Plänen zu. Die Übungsauswertung fasst ihre Ergebnisse aus allen Plänen zusammen.
 
 **Training** zeigt die naechsten offenen Termine und bietet ebenfalls **Trainingsserie planen**. Mit **Skip / 1 Tag Pause** wird vor dem ausgewaehlten Training ein zusaetzlicher Pausentag eingefuegt. Dieses Training und alle folgenden Termine derselben Serie verschieben sich um einen Tag. Fuer eine weitere Pause erneut skippen. Die zuletzt eingefuegte Pause kann mit **Rueckgaengig** zurueckgenommen werden. Andere Kalendertermine bleiben erhalten.
 
-**Training starten** oeffnet den verknuepften Plan mit seinen Uebungen und dem Termin als Datum. Nach dem Speichern der Saetze wird genau dieser Kalendertermin als **Absolviert** angezeigt. Eine Einheit kann nur einmal mit demselben Termin verknuepft werden. Bereits protokollierte Trainings werden durch Skip oder Ruecknahme nicht verschoben. Bei Bedarf die Verknuepfung im Trainingsformular loesen, um eine unabhaengige Einheit zu erfassen.
+**Training starten** oeffnet den verknuepften Plan mit seinen Übungen und dem Termin als Datum. Nach dem Speichern der Saetze wird genau dieser Kalendertermin als **Absolviert** angezeigt. Eine Einheit kann nur einmal mit demselben Termin verknuepft werden. Bereits protokollierte Trainings werden durch Skip oder Ruecknahme nicht verschoben. Bei Bedarf die Verknuepfung im Trainingsformular loesen, um eine unabhaengige Einheit zu erfassen.
 
 Titel und Notizen bestehender Serien bleiben bearbeitbar. Sobald eine Serie zusaetzliche Pausen oder protokollierte Trainings hat, benoetigt eine Aenderung des Rhythmus oder Startdatums eine neue Serie. Sicherungen enthalten Trainingsverknuepfungen und Pausentage; aeltere Sicherungen bleiben importierbar. Bei verknuepften Daten muessen **Training** und **Kalender/ToDos** beim Teilimport gemeinsam ausgewaehlt werden.
 

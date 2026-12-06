@@ -326,6 +326,7 @@ class BackupTest(unittest.TestCase):
                             product_unit_id=1, expiry_days=14, is_archived=True,
                             fiber_per_100g=4.25, sugar_per_100g=12.6, caffeine_mg_per_100g=32.5),
                 models.TrainingPlan(id=1, name="Plan", user_id=1),
+                models.TrainingExerciseDefinition(id=1, name="Kniebeuge", user_id=1),
             ])
             db.flush()
             db.add_all([
@@ -341,7 +342,7 @@ class BackupTest(unittest.TestCase):
                                      purchase_date=date(2026, 10, 28), expiry_days=14),
                 models.Recipe(id=1, name="Rezept", is_archived=True,
                               image_path="data:image/png;base64,dGVzdA=="),
-                models.TrainingExercise(id=1, plan_id=1, name="Uebung"),
+                models.TrainingExercise(id=1, plan_id=1, name="Kniebeuge", exercise_definition_id=1),
                 models.TrainingSession(id=1, plan_id=1, user_id=1),
                 models.WeightEntry(id=1, user_id=1, weight_kg=80),
             ])
@@ -500,6 +501,67 @@ class BackupTest(unittest.TestCase):
             self.assertEqual((event.cycle_training_days, event.cycle_rest_days), (2, 1))
             self.assertEqual(len(plan.exercises), 1)
             self.assertEqual(session.sets[0].alternative_exercise_name, "Beinpresse")
+
+    def test_legacy_training_catalog_is_created_in_full_and_selected_restores(self):
+        source = self.source_with_data()
+        self.execute(source, """
+            PRAGMA foreign_keys=OFF;
+            PRAGMA legacy_alter_table=ON;
+            ALTER TABLE training_exercises RENAME TO previous_training_exercises;
+            CREATE TABLE training_exercises (
+                id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES training_plans(id),
+                name TEXT NOT NULL, notes TEXT, position INTEGER NOT NULL,
+                created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL
+            );
+            INSERT INTO training_exercises
+                SELECT id, plan_id, name, 'Planhinweis', position, created_at, updated_at
+                FROM previous_training_exercises;
+            DROP TABLE previous_training_exercises;
+            DROP TABLE training_exercise_definitions;
+        """)
+        self.matching_profile()
+        for mode, options, user_id in (
+            ("selected", {"groups": '["training"]'}, 42),
+            ("full", {}, 1),
+        ):
+            with self.subTest(mode=mode):
+                result = self.upload(source.read_bytes(), mode=mode, **options)
+                self.assertEqual(result.imported_tables["training_exercise_definitions"], 1)
+                with Session(self.engine) as db:
+                    exercise = db.query(models.TrainingExercise).one()
+                    definition = db.query(models.TrainingExerciseDefinition).one()
+                    set_row = db.query(models.TrainingSessionSet).one()
+                    self.assertEqual((definition.name, definition.user_id), ("Kniebeuge", user_id))
+                    self.assertEqual((exercise.exercise_definition_id, exercise.notes, exercise.archived),
+                                     (definition.id, "Planhinweis", False))
+                    self.assertEqual((set_row.exercise_id, set_row.weight_kg, set_row.reps),
+                                     (exercise.id, 50, 10))
+
+    def test_training_catalog_references_follow_partial_import_id_mapping(self):
+        source = self.source_with_data()
+        self.execute(source, "UPDATE training_exercises SET archived=1")
+        self.matching_profile()
+        with Session(self.engine) as db:
+            db.add(models.TrainingExerciseDefinition(id=1, name="Andere Übung", user_id=42))
+            db.commit()
+        self.upload(source.read_bytes(), mode="selected", groups='["training"]')
+        with Session(self.engine) as db:
+            definition = db.query(models.TrainingExerciseDefinition).one()
+            exercise = db.query(models.TrainingExercise).one()
+            self.assertNotEqual(definition.id, 1)
+            self.assertEqual((definition.name, definition.user_id), ("Kniebeuge", 42))
+            self.assertEqual(exercise.exercise_definition_id, definition.id)
+            self.assertTrue(exercise.archived)
+
+    def test_training_catalog_cross_profile_links_are_rejected(self):
+        source = self.source_with_data()
+        self.execute(source, "UPDATE training_exercise_definitions SET user_id=NULL")
+        before = self.snapshot(self.target)
+        with self.assertRaises(HTTPException) as error:
+            self.upload(source.read_bytes())
+        self.assertEqual(error.exception.status_code, 422)
+        self.assertIn("eines anderen Profils", error.exception.detail)
+        self.assertEqual(self.snapshot(self.target), before)
 
     def test_conflicting_training_alternatives_leave_target_unchanged(self):
         source = self.source_with_data()
@@ -669,7 +731,7 @@ class BackupTest(unittest.TestCase):
         self.assertEqual(set(result.imported_tables), set(Base.metadata.tables))
         self.assertTrue(all(count > 0 for table, count in result.imported_tables.items()
                             if table not in backups.CALENDAR_OPTIONAL_TABLES))
-        self.assertEqual(result.training_rows, 4)
+        self.assertEqual(result.training_rows, 5)
         self.assertEqual(result.warnings, [])
         self.assertEqual(self.snapshot(self.target), expected)
         self.assertEqual(self.snapshot(Path(result.backup_path)), previous)

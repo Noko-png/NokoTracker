@@ -21,6 +21,7 @@ from .. import models, schemas
 from ..database import DATABASE_PATH, DATABASE_LOCK, engine, prepare_private_sqlite_file
 from ..upload_limits import MAX_DATABASE_BYTES, copy_upload
 from ..services.database_transfer import DATA_GROUPS, DataTransfer
+from ..services.training_catalog import backfill_training_exercise_definitions
 
 
 router = APIRouter(prefix="/database", tags=["database"])
@@ -38,9 +39,12 @@ CALENDAR_OPTIONAL_COLUMNS = {
     "training_sessions": {"calendar_event_id", "calendar_occurrence_start_at"},
 }
 TRAINING_ALTERNATIVE_COLUMN = "alternative_exercise_name"
+TRAINING_CATALOG_TABLE = "training_exercise_definitions"
+TRAINING_CATALOG_COLUMNS = {"exercise_definition_id", "archived"}
 MAX_SQLITE_VALUE_BYTES = 12 * 1024 * 1024
 
 TRAINING_TABLES = {
+    TRAINING_CATALOG_TABLE,
     "training_exercises",
     "training_plans",
     "training_session_sets",
@@ -96,6 +100,20 @@ def validate_training_alternatives(connection: sqlite3.Connection) -> None:
             raise ValueError("Die Sicherung enthält ungültige Alternativübungen.")
 
 
+def validate_training_catalog(connection: sqlite3.Connection, exercise_columns: set[str]) -> None:
+    for (name,) in connection.execute("SELECT name FROM training_exercise_definitions"):
+        if not isinstance(name, str) or not name.strip() or len(name) > 200:
+            raise ValueError("Die Sicherung enthält einen ungültigen Übungsnamen.")
+    if "exercise_definition_id" in exercise_columns and connection.execute("""
+        SELECT 1 FROM training_exercises AS exercise
+        JOIN training_plans AS plan ON plan.id = exercise.plan_id
+        JOIN training_exercise_definitions AS definition ON definition.id = exercise.exercise_definition_id
+        WHERE plan.user_id IS NOT definition.user_id
+        LIMIT 1
+    """).fetchone():
+        raise ValueError("Eine Planübung verweist auf Übungsstammdaten eines anderen Profils.")
+
+
 def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
     try:
         connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
@@ -117,19 +135,23 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
             }
-            missing_tables = sorted(EXPECTED_TABLES - table_names - BOOKING_TABLES - CALENDAR_OPTIONAL_TABLES - {"food_barcodes"})
+            missing_tables = sorted(EXPECTED_TABLES - table_names - BOOKING_TABLES - CALENDAR_OPTIONAL_TABLES - {
+                "food_barcodes", TRAINING_CATALOG_TABLE,
+            })
             if missing_tables:
                 raise ValueError(
                     "Die Datenbank ist unvollstaendig oder nicht kompatibel. Fehlende Tabellen: "
                     + ", ".join(missing_tables)
                 )
 
+            columns_by_table = {}
             for table in models.Base.metadata.sorted_tables:
                 if table.name not in table_names:
                     continue
                 columns = {
                     row[1] for row in connection.execute(f'PRAGMA table_info("{table.name}")')
                 }
+                columns_by_table[table.name] = columns
                 optional_columns = {"home_assistant_user_id"} if table.name == "users" else set()
                 optional_columns |= CALENDAR_OPTIONAL_COLUMNS.get(table.name, set())
                 if table.name == "foods":
@@ -138,6 +160,8 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                     optional_columns |= UNIT_CONVERSION_COLUMNS
                 if table.name == "training_session_sets":
                     optional_columns.add(TRAINING_ALTERNATIVE_COLUMN)
+                if table.name == "training_exercises":
+                    optional_columns |= TRAINING_CATALOG_COLUMNS
                 missing_columns = sorted(set(table.columns.keys()) - columns - optional_columns)
                 if missing_columns:
                     raise ValueError(
@@ -160,6 +184,9 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                         except ValueError as exc:
                             raise ValueError("Die Sicherung enthaelt eine ungueltige Standardumrechnung.") from exc
 
+            if TRAINING_CATALOG_TABLE in table_names:
+                validate_training_catalog(connection, columns_by_table["training_exercises"])
+
             if connection.execute("PRAGMA foreign_key_check").fetchone():
                 raise ValueError("Die Datenbank enthaelt ungueltige Datenverknuepfungen.")
 
@@ -171,16 +198,20 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                 for foreign_key in table.foreign_keys:
                     parent = foreign_key.column
                     child = foreign_key.parent
-                    columns = {row[1] for row in connection.execute(f'PRAGMA table_info("{table.name}")')}
-                    if child.name not in columns:
+                    if child.name not in columns_by_table[table.name]:
                         continue
-                    invalid_reference = connection.execute(
-                        f'SELECT 1 FROM "{table.name}" AS child '
-                        f'LEFT JOIN "{parent.table.name}" AS parent '
-                        f'ON child."{child.name}" = parent."{parent.name}" '
-                        f'WHERE child."{child.name}" IS NOT NULL '
-                        f'AND parent."{parent.name}" IS NULL LIMIT 1'
-                    ).fetchone()
+                    if parent.table.name in table_names:
+                        invalid_reference = connection.execute(
+                            f'SELECT 1 FROM "{table.name}" AS child '
+                            f'LEFT JOIN "{parent.table.name}" AS parent '
+                            f'ON child."{child.name}" = parent."{parent.name}" '
+                            f'WHERE child."{child.name}" IS NOT NULL '
+                            f'AND parent."{parent.name}" IS NULL LIMIT 1'
+                        ).fetchone()
+                    else:
+                        invalid_reference = connection.execute(
+                            f'SELECT 1 FROM "{table.name}" WHERE "{child.name}" IS NOT NULL LIMIT 1'
+                        ).fetchone()
                     if invalid_reference:
                         raise ValueError(
                             f"Ungueltige Datenverknuepfung: {table.name}.{child.name}."
@@ -380,6 +411,8 @@ def restore_database(upload_path: Path, db_path: Path, filename: str, *, mode="f
                         target.execute(f'INSERT INTO "{table.name}" ({names}) VALUES ({placeholders})', values)
                 for username, ha_id in bindings.items():
                     target.execute("UPDATE users SET home_assistant_user_id=? WHERE username=?", (ha_id, username))
+                created_definitions = backfill_training_exercise_definitions(target)
+                table_counts[TRAINING_CATALOG_TABLE] = table_counts.get(TRAINING_CATALOG_TABLE, 0) + created_definitions
                 target.commit()
             finally:
                 source.close()

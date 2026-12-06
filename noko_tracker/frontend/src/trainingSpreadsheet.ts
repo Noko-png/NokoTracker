@@ -34,14 +34,16 @@ function exerciseKeys(sessions: readonly TrainingSession[]) {
 
   const keys = new Map<number, string>();
   for (const plan of exercisesByPlan.values()) {
-    const countByName = new Map<string, number>();
+    const countByExercise = new Map<string, number>();
     for (const exercise of [...plan.values()].sort(compareExerciseOrder)) {
-      const name = normalizeTrainingExerciseName(exercise.name);
+      const identity = exercise.exercise_definition_id == null
+        ? `name:${normalizeTrainingExerciseName(exercise.name)}`
+        : `definition:${exercise.exercise_definition_id}`;
       // A plan can include the same exercise more than once. Rank its IDs across
       // all selected sessions so skipping one does not move the others.
-      const occurrence = (countByName.get(name) ?? 0) + 1;
-      countByName.set(name, occurrence);
-      keys.set(exercise.id, JSON.stringify([name, occurrence]));
+      const occurrence = (countByExercise.get(identity) ?? 0) + 1;
+      countByExercise.set(identity, occurrence);
+      keys.set(exercise.id, JSON.stringify([identity, occurrence]));
     }
   }
   return keys;

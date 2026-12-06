@@ -1,15 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 from pydantic import ValidationError
 
 from .. import crud, models, schemas
 from ..database import get_db
 from ..services.calendar_schedule import ensure_occurrence_slot
+from ..services.training_catalog import normalize_training_exercise_name
 
 
 plans_router = APIRouter(prefix="/training/plans", tags=["training"])
 sessions_router = APIRouter(prefix="/training/sessions", tags=["training"])
 exercises_router = APIRouter(prefix="/training/exercises", tags=["training"])
+exercise_definitions_router = APIRouter(prefix="/training/exercise-definitions", tags=["training"])
 
 
 def ensure_user_exists(db: Session, user_id: int | None) -> None:
@@ -31,6 +34,68 @@ def get_exercise_or_404(db: Session, exercise_id: int) -> models.TrainingExercis
     return exercise
 
 
+def get_exercise_definition_or_404(db: Session, definition_id: int) -> models.TrainingExerciseDefinition:
+    definition = crud.get(db, models.TrainingExerciseDefinition, definition_id)
+    if definition is None:
+        raise HTTPException(404, "Übung nicht gefunden.")
+    return definition
+
+
+def find_exercise_definition(db: Session, user_id: int | None, name: str):
+    key = normalize_training_exercise_name(name)
+    definitions = (
+        db.query(models.TrainingExerciseDefinition)
+        .filter(models.TrainingExerciseDefinition.user_id == user_id)
+        .order_by(models.TrainingExerciseDefinition.id)
+    )
+    return next((definition for definition in definitions if normalize_training_exercise_name(definition.name) == key), None)
+
+
+def resolve_exercise_definition(
+    db: Session,
+    plan: models.TrainingPlan,
+    definition_id: int | None,
+    legacy_name: str | None,
+) -> models.TrainingExerciseDefinition:
+    if definition_id is not None:
+        definition = get_exercise_definition_or_404(db, definition_id)
+        if definition.user_id != plan.user_id:
+            raise HTTPException(422, "Trainingsplan und Übung müssen zum selben Profil gehören.")
+        return definition
+
+    if legacy_name is None:
+        raise HTTPException(422, "Bitte eine Übung auswählen oder einen Übungsnamen eingeben.")
+    definition = find_exercise_definition(db, plan.user_id, legacy_name)
+    if definition is None:
+        definition = models.TrainingExerciseDefinition(name=legacy_name, user_id=plan.user_id)
+        db.add(definition)
+        db.flush()
+    return definition
+
+
+def add_plan_exercise(
+    db: Session,
+    plan: models.TrainingPlan,
+    data: schemas.TrainingExerciseCreate,
+    position: int,
+) -> models.TrainingExercise:
+    definition = resolve_exercise_definition(db, plan, data.exercise_definition_id, data.name)
+    exercise = models.TrainingExercise(
+        plan=plan, exercise_definition=definition,
+        name=definition.name, notes=data.notes, position=position,
+    )
+    db.add(exercise)
+    return exercise
+
+
+def exercise_has_history(db: Session, exercise_id: int) -> bool:
+    return db.scalar(
+        select(models.TrainingSessionSet.__table__.c.id)
+        .where(models.TrainingSessionSet.__table__.c.exercise_id == exercise_id)
+        .limit(1)
+    ) is not None
+
+
 def get_session_or_404(db: Session, session_id: int) -> models.TrainingSession:
     training_session = crud.get(db, models.TrainingSession, session_id)
     if training_session is None:
@@ -42,6 +107,7 @@ def validate_session_sets(
     db: Session,
     plan_id: int,
     sets: list[schemas.TrainingSessionSetCreate],
+    retained_exercise_ids: set[int] | None = None,
 ) -> None:
     if not sets:
         raise HTTPException(status_code=422, detail="Training session needs at least one set")
@@ -52,6 +118,10 @@ def validate_session_sets(
         for (exercise_id,) in db.query(models.TrainingExercise.id)
         .filter(models.TrainingExercise.plan_id == plan_id)
         .filter(models.TrainingExercise.id.in_(exercise_ids))
+        .filter(or_(
+            models.TrainingExercise.archived.is_(False),
+            models.TrainingExercise.id.in_(retained_exercise_ids or ()),
+        ))
         .all()
     }
     invalid_ids = sorted(exercise_ids - valid_exercise_ids)
@@ -108,6 +178,60 @@ def plan_in_rotation(db: Session, plan_id: int) -> bool:
     return db.query(models.CalendarEventTrainingPlan.id).filter_by(plan_id=plan_id).first() is not None
 
 
+@exercise_definitions_router.get("", response_model=list[schemas.TrainingExerciseDefinitionRead])
+def list_training_exercise_definitions(
+    user_id: int | None = None,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(500, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    query = db.query(models.TrainingExerciseDefinition)
+    if user_id is not None:
+        query = query.filter(models.TrainingExerciseDefinition.user_id == user_id)
+    return query.order_by(models.TrainingExerciseDefinition.name, models.TrainingExerciseDefinition.id).offset(skip).limit(limit).all()
+
+
+@exercise_definitions_router.post(
+    "", response_model=schemas.TrainingExerciseDefinitionRead, status_code=status.HTTP_201_CREATED
+)
+def create_training_exercise_definition(
+    exercise_in: schemas.TrainingExerciseDefinitionCreate,
+    db: Session = Depends(get_db),
+):
+    principal = db.info.get("principal")
+    user_id = exercise_in.user_id
+    if user_id is None and principal and not principal.is_admin:
+        user_id = principal.user_id
+    ensure_user_exists(db, user_id)
+    if find_exercise_definition(db, user_id, exercise_in.name):
+        raise HTTPException(409, "Eine Übung mit diesem Namen ist bereits vorhanden.")
+    return crud.create(db, models.TrainingExerciseDefinition, exercise_in.model_copy(update={"user_id": user_id}))
+
+
+@exercise_definitions_router.patch("/{definition_id}", response_model=schemas.TrainingExerciseDefinitionRead)
+def update_training_exercise_definition(
+    definition_id: int,
+    exercise_in: schemas.TrainingExerciseDefinitionUpdate,
+    db: Session = Depends(get_db),
+):
+    definition = get_exercise_definition_or_404(db, definition_id)
+    if exercise_in.name is not None:
+        existing = find_exercise_definition(db, definition.user_id, exercise_in.name)
+        if existing and existing.id != definition.id:
+            raise HTTPException(409, "Eine Übung mit diesem Namen ist bereits vorhanden.")
+    return crud.update(db, definition, exercise_in)
+
+
+@exercise_definitions_router.delete("/{definition_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_training_exercise_definition(definition_id: int, db: Session = Depends(get_db)):
+    definition = get_exercise_definition_or_404(db, definition_id)
+    slot = models.TrainingExercise.__table__
+    if db.scalar(select(slot.c.id).where(slot.c.exercise_definition_id == definition.id).limit(1)) is not None:
+        raise HTTPException(409, "Die Übung wird in einem Trainingsplan oder in protokollierten Einheiten verwendet.")
+    crud.delete(db, definition)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @plans_router.get("", response_model=list[schemas.TrainingPlanRead])
 def list_training_plans(
     user_id: int | None = None,
@@ -115,7 +239,9 @@ def list_training_plans(
     limit: int = Query(500, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
-    query = db.query(models.TrainingPlan).options(selectinload(models.TrainingPlan.exercises))
+    query = db.query(models.TrainingPlan).options(
+        selectinload(models.TrainingPlan.exercises).selectinload(models.TrainingExercise.exercise_definition)
+    )
     if user_id is not None:
         query = query.filter(models.TrainingPlan.user_id == user_id)
     return (
@@ -136,9 +262,7 @@ def create_training_plan(
     db.add(plan)
     db.flush()
     for index, exercise_in in enumerate(plan_in.exercises):
-        exercise_data = exercise_in.model_dump()
-        exercise_data["position"] = exercise_data.get("position") or index
-        plan.exercises.append(models.TrainingExercise(**exercise_data))
+        add_plan_exercise(db, plan, exercise_in, exercise_in.position or index)
     db.commit()
     db.refresh(plan)
     return plan
@@ -155,6 +279,8 @@ def update_training_plan(
     if "user_id" in plan_in.model_fields_set and plan_in.user_id != plan.user_id:
         if plan.calendar_events or plan_in_rotation(db, plan.id):
             raise HTTPException(409, "Ein im Kalender verknüpfter Trainingsplan muss im selben Profil bleiben.")
+        if any(exercise.exercise_definition_id is not None for exercise in plan.exercises):
+            raise HTTPException(409, "Ein Trainingsplan mit verknüpften Übungen muss im selben Profil bleiben.")
     return crud.update(db, plan, plan_in)
 
 
@@ -178,8 +304,7 @@ def create_training_exercise(
     db: Session = Depends(get_db),
 ):
     plan = get_plan_or_404(db, plan_id)
-    exercise = models.TrainingExercise(plan_id=plan.id, **exercise_in.model_dump())
-    db.add(exercise)
+    exercise = add_plan_exercise(db, plan, exercise_in, exercise_in.position)
     db.commit()
     db.refresh(exercise)
     return exercise
@@ -192,13 +317,34 @@ def update_training_exercise(
     db: Session = Depends(get_db),
 ):
     exercise = get_exercise_or_404(db, exercise_id)
-    return crud.update(db, exercise, exercise_in)
+    if exercise_in.exercise_definition_id is not None or exercise_in.name is not None:
+        if exercise_has_history(db, exercise.id) and (
+            (exercise_in.exercise_definition_id is not None and
+             exercise_in.exercise_definition_id != exercise.exercise_definition_id) or
+            (exercise_in.exercise_definition_id is None and
+             normalize_training_exercise_name(exercise_in.name) != normalize_training_exercise_name(exercise.resolved_name))
+        ):
+            raise HTTPException(409, "Die Übung wurde bereits protokolliert. Entferne sie aus dem Plan und füge die neue Übung hinzu.")
+        exercise.exercise_definition = resolve_exercise_definition(
+            db, exercise.plan, exercise_in.exercise_definition_id, exercise_in.name
+        )
+        exercise.name = exercise.exercise_definition.name
+    for field in ("notes", "position"):
+        if field in exercise_in.model_fields_set:
+            setattr(exercise, field, getattr(exercise_in, field))
+    db.commit()
+    db.refresh(exercise)
+    return exercise
 
 
 @exercises_router.delete("/{exercise_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_training_exercise(exercise_id: int, db: Session = Depends(get_db)):
     exercise = get_exercise_or_404(db, exercise_id)
-    crud.delete(db, exercise)
+    if exercise_has_history(db, exercise.id):
+        exercise.archived = True
+        db.commit()
+    else:
+        crud.delete(db, exercise)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -212,7 +358,9 @@ def list_training_sessions(
 ):
     query = db.query(models.TrainingSession).options(
         selectinload(models.TrainingSession.plan),
-        selectinload(models.TrainingSession.sets).selectinload(models.TrainingSessionSet.exercise),
+        selectinload(models.TrainingSession.sets)
+        .selectinload(models.TrainingSessionSet.exercise)
+        .selectinload(models.TrainingExercise.exercise_definition),
     )
     if user_id is not None:
         query = query.filter(models.TrainingSession.user_id == user_id)
@@ -277,7 +425,7 @@ def update_training_session(
     # Validate all input before modifying persistent rows; invalid sets must not
     # leak a partially changed session into a caller's next transaction.
     if session_in.sets is not None:
-        validate_session_sets(db, plan_id, session_in.sets)
+        validate_session_sets(db, plan_id, session_in.sets, {row.exercise_id for row in training_session.sets})
     elif plan_id != training_session.plan_id:
         existing_sets = [schemas.TrainingSessionSetCreate.model_validate(row, from_attributes=True) for row in training_session.sets]
         validate_session_sets(db, plan_id, existing_sets)
@@ -327,7 +475,7 @@ def list_training_exercise_results(
         .join(models.TrainingPlan)
         .options(
             selectinload(models.TrainingSessionSet.session).selectinload(models.TrainingSession.plan),
-            selectinload(models.TrainingSessionSet.exercise),
+            selectinload(models.TrainingSessionSet.exercise).selectinload(models.TrainingExercise.exercise_definition),
         )
         .filter(models.TrainingSessionSet.exercise_id == exercise.id)
     )
@@ -342,7 +490,7 @@ def list_training_exercise_results(
             "plan_name": set_row.session.plan.name,
             "trained_at": set_row.session.trained_at,
             "exercise_id": set_row.exercise_id,
-            "exercise_name": set_row.exercise.name,
+            "exercise_name": set_row.exercise.resolved_name,
             "alternative_exercise_name": set_row.alternative_exercise_name,
             "set_index": set_row.set_index,
             "weight_kg": set_row.weight_kg,

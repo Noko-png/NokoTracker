@@ -56,6 +56,19 @@ test("equal names in the same plan and duplicate set numbers retain distinct ent
   assert.deepEqual(exercises.map((exercise) => exercise.totals), [[140, null], [200, 240]]);
 });
 
+test("the same catalog exercise aligns across plans and distinct IDs stay separate", () => {
+  const first = { id: 1, exercise_definition_id: 7, name: "Rudern", position: 0 };
+  const shared = { id: 2, exercise_definition_id: 7, name: "Rudern am Kabel", position: 0 };
+  const distinct = { id: 3, exercise_definition_id: 8, name: "Rudern", position: 1 };
+  const original = session(1, "2026-11-03T12:00:00", 1, [set(1, first, 1, 50, 5)]);
+  const later = session(2, "2026-11-06T12:00:00", 2, [
+    set(2, shared, 1, 55, 5),
+    set(3, distinct, 1, 25, 4),
+  ]);
+  const { exercises } = buildTrainingSpreadsheet([original, later]);
+  assert.deepEqual(exercises.map(({ totals }) => totals), [[250, 275], [null, 100]]);
+});
+
 test("substitution sets have separate rows and totals from planned exercises", () => {
   const bench = { id: 1, name: "Bankdrücken", position: 0 };
   const dumbbells = { id: 2, name: "Kurzhanteldrücken", position: 1 };

@@ -32,7 +32,10 @@ class Principal:
 
 
 current_principal: ContextVar[Principal | None] = ContextVar("principal", default=None)
-PERSONAL_MODELS = (models.MealLog, models.WeightEntry, models.TrainingPlan, models.TrainingSession)
+PERSONAL_MODELS = (
+    models.MealLog, models.WeightEntry, models.TrainingPlan,
+    models.TrainingExerciseDefinition, models.TrainingSession,
+)
 LOCAL_FRONTEND_PORT = int(os.getenv("NOKO_LOCAL_FRONTEND_PORT", "5173"))
 if not 1 <= LOCAL_FRONTEND_PORT <= 65535:
     raise ValueError("NOKO_LOCAL_FRONTEND_PORT muss ein TCP-Port sein.")
@@ -244,6 +247,12 @@ def protect_personal_writes(db, _context, _instances):
         references = []
         if isinstance(obj, (models.TrainingExercise, models.TrainingSession)):
             references.append((models.TrainingPlan, obj.plan_id, obj.plan))
+        if isinstance(obj, models.TrainingExercise):
+            definition_history = state.attrs.exercise_definition.history
+            if definition_history.added and definition_history.added[0] is not None:
+                references.append((models.TrainingExerciseDefinition, None, definition_history.added[0]))
+            elif obj.exercise_definition_id is not None:
+                references.append((models.TrainingExerciseDefinition, obj.exercise_definition_id, None))
         if isinstance(obj, models.TrainingSessionSet):
             references.extend([(models.TrainingSession, obj.session_id, obj.session), (models.TrainingExercise, obj.exercise_id, obj.exercise)])
         for model, reference_id, related in references:

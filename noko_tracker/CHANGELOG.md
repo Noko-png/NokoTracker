@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.55
+
+- Übungen haben eigene Stammdaten und lassen sich mehreren Trainingsplänen zuordnen. Die Übungsauswertung zeigt ihre Ergebnisse aus allen Plänen zusammen.
+- Beim Update werden vorhandene Übungen mit dem Katalog verknüpft. Beim Entfernen einer Zuordnung bleiben bereits geloggte Sätze in der Auswertung sichtbar.
+- Die Oberfläche verwendet „Übung“ und „Übungen“.
+
 ## 3.1.54
 
 - Beim Loggen lässt sich eine Planübung für diese Einheit ersetzen. Der Trainingsplan und die Verknüpfung zum Kalendertermin bleiben bestehen.

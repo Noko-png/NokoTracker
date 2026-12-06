@@ -66,8 +66,9 @@ async function evaluate(expression) {
 }
 async function waitFor(expression, timeout = 30000) {
   const deadline = Date.now() + timeout;
+  const check = typeof expression === "function" ? expression : () => evaluate(expression);
   while (Date.now() < deadline) {
-    if (await evaluate(expression)) return;
+    if (await check()) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`Not ready: ${expression}\n${await evaluate("document.body.innerText.slice(0, 2500)")}\nBrowser errors: ${JSON.stringify(browserErrors)}`);
@@ -118,6 +119,90 @@ async function scheduleIsReady(expectedSlots) {
       cards[index].textContent.includes(date) && cards[index].textContent.includes(plan)) &&
       !document.querySelector('.training-upcoming-item button[disabled]');
   })()`);
+}
+
+async function exerciseCatalogIsShared(plans) {
+  const sidebar = ".sidebar-master-options";
+  const master = ".training-exercise-master";
+  const editor = master + " form";
+  const assignment = ".training-plan-assignment-form";
+  const name = "Band-Seitheben";
+  const newName = "Seitheben mit Band";
+  const definitions = () => request("/training/exercise-definitions?user_id=1");
+  const currentPlans = () => request("/training/plans?user_id=1");
+  const catalogRow = (name) => `Array.from(document.querySelectorAll('${master} .training-exercise-row'))
+    .find(row => row.textContent.includes(${JSON.stringify(name)}))`;
+  const analysisRows = (name) => `Array.from(document.querySelectorAll('.training-exercise-analysis .training-history-row'))
+    .filter(row => row.querySelector('.training-history-exercise strong')?.textContent === ${JSON.stringify(name)})`;
+
+  if (!(await evaluate(`!!document.querySelector('${sidebar}')`))) {
+    await click(".sidebar-master-toggle");
+  }
+  await clickText(sidebar, "Übungen");
+  await waitFor(`!!(${field(editor, "Name")})`);
+  await fill(editor, "Name", name);
+  await clickText(editor, "Übung anlegen");
+  await waitFor(`!!(${catalogRow(name)})`);
+  const [definition] = (await definitions()).filter((exercise) => exercise.name === name);
+  assert.ok(definition, "The exercise has its own master record");
+  assert.equal(definition.user_id, 1);
+
+  await clickText(sidebar, "Trainingspläne");
+  await waitFor(`!!(${field(assignment, "Trainingsplan")}) && !!(${field(assignment, "Übung")})`);
+  const assignedSlots = [];
+  for (const plan of plans) {
+    await fill(assignment, "Trainingsplan", String(plan.id));
+    await waitFor(`Array.from((${field(assignment, "Übung")}).options).some(option => option.value === '${definition.id}')`);
+    await fill(assignment, "Übung", String(definition.id));
+    await clickText(assignment, "Übung zuordnen");
+    await waitFor(async () => (await currentPlans()).find((item) => item.id === plan.id)?.exercises
+      .some((exercise) => exercise.exercise_definition_id === definition.id));
+    const updatedPlan = (await currentPlans()).find((item) => item.id === plan.id);
+    const assigned = updatedPlan.exercises.find((exercise) => exercise.exercise_definition_id === definition.id);
+    assert.equal(assigned.exercise_definition.id, definition.id);
+    assert.equal(assigned.name, name);
+    assert.ok(updatedPlan.exercises.some((exercise) => exercise.id === plan.exercises[0].id),
+      "Adding a catalog exercise preserves the existing plan slot");
+    assignedSlots.push(assigned);
+    await waitFor(`Array.from(document.querySelectorAll('.training-subform .training-exercise-row'))
+      .some(row => row.textContent.includes(${JSON.stringify(name)}))`);
+  }
+  assert.notEqual(assignedSlots[0].id, assignedSlots[1].id);
+  assert.equal((await definitions()).filter((exercise) => exercise.name === name).length, 1);
+
+  await clickText(sidebar, "Übungen");
+  const edit = `(${catalogRow(name)})?.querySelector('[title="Übung bearbeiten"]')`;
+  await waitFor(`!!(${edit})`);
+  await evaluate(`(${edit}).click()`);
+  await waitFor(`(${field(editor, "Name")})?.value === ${JSON.stringify(name)}`);
+  await fill(editor, "Name", newName);
+  await clickText(editor, "Änderungen speichern");
+  await waitFor(`!!(${catalogRow(newName)})`);
+  const renamedPlans = await currentPlans();
+  for (const [index, plan] of plans.entries()) {
+    const renamed = renamedPlans.find((item) => item.id === plan.id).exercises
+      .find((exercise) => exercise.id === assignedSlots[index].id);
+    assert.equal(renamed.exercise_definition_id, definition.id);
+    assert.equal(renamed.exercise_definition.name, newName);
+    assert.equal(renamed.name, newName);
+    await request("/training/sessions", "POST", {
+      trained_at: `${dateAfter(-30 - index)}T12:00:00`,
+      plan_id: plan.id, user_id: 1,
+      sets: [{ exercise_id: renamed.id, reps: 10 - index, weight_kg: index === 0 ? 12.5 : 25 }],
+    });
+  }
+
+  await clickText(".nav-list", "Training");
+  await clickText(".topbar-actions", "Aktualisieren");
+  const details = ".training-exercise-analysis";
+  await waitFor(`!!document.querySelector('${details} > summary')`);
+  if (!(await evaluate(`document.querySelector('${details}').open`))) {
+    await click(details + " > summary");
+  }
+  await waitFor(`(${analysisRows(newName)}).some(row =>
+    row.textContent.includes('12,5 kg x 10') && row.textContent.includes('25 kg x 9'))`);
+  assert.equal(await evaluate(`(${analysisRows(newName)}).length`), 1,
+    "Sets logged in both plans appear under the shared exercise");
 }
 
 try {
@@ -387,8 +472,9 @@ try {
       + "} finally { window.confirm = confirm; } })()");
     await waitFor("!(" + cardDates + ").includes(" + JSON.stringify(archiveDate) + ")");
     assert.equal((await request("/training/sessions")).length, 6);
+    await exerciseCatalogIsShared([planA, planB]);
     assert.deepEqual(browserErrors, []);
-    console.log("PASS " + width + "px: training calendar, exercise substitution with draft restore, exercise analysis, card and table history, plan and period filters");
+    console.log("PASS " + width + "px: training calendar, exercise substitution, shared exercise catalog and analysis, card and table history, plan and period filters");
     await send("Page.navigate", { url: "about:blank" });
   }
 } finally {

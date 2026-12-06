@@ -126,6 +126,8 @@ import {
   type StorageLocationUpdate,
   type ThemeName,
   type TrainingExercise,
+  type TrainingExerciseDefinition,
+  type TrainingExerciseDefinitionValues,
   type TrainingPlan,
   type TrainingSession,
   type User,
@@ -146,6 +148,7 @@ import {
   createMealLog,
   createRecipe,
   createTrainingExercise,
+  createTrainingExerciseDefinition,
   createTrainingPlan,
   createTrainingSession,
   createUser,
@@ -165,6 +168,7 @@ import {
   deleteStorageLocation,
   deleteShoppingListItem,
   deleteTrainingExercise,
+  deleteTrainingExerciseDefinition,
   deleteTrainingPlan,
   deleteTrainingSession,
   deleteUser,
@@ -187,6 +191,7 @@ import {
   getShoppingList,
   getStorageLocations,
   getTrainingPlans,
+  getAllTrainingExerciseDefinitions,
   getAllTrainingSessions,
   getUsers,
   getWeightEntries,
@@ -215,6 +220,7 @@ import {
   updateRecipeIngredient,
   updateStorageLocation,
   updateTrainingPlan,
+  updateTrainingExerciseDefinition,
   updateUser,
   updateCalendarEvent,
   updateWeightEntry,
@@ -325,7 +331,7 @@ type InventoryForm = {
   carbs_per_100g: string;
 };
 
-type MasterDataTab = "foods" | "locations" | "units" | "groups" | "training";
+type MasterDataTab = "foods" | "locations" | "units" | "groups" | "exercises" | "training";
 
 type RecipeSort = "name" | "tag" | "servings" | "calories" | "calories-desc";
 
@@ -473,7 +479,7 @@ type TrainingPlanForm = {
 
 type TrainingExerciseForm = {
   plan_id: string;
-  name: string;
+  exercise_definition_id: string;
   notes: string;
 };
 
@@ -605,7 +611,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.54";
+const appVersion = "3.1.55";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -767,7 +773,7 @@ const initialTrainingPlanForm: TrainingPlanForm = {
 
 const initialTrainingExerciseForm: TrainingExerciseForm = {
   plan_id: "",
-  name: "",
+  exercise_definition_id: "",
   notes: "",
 };
 
@@ -1891,6 +1897,7 @@ export default function App() {
   const [mealLogs, setMealLogs] = useState<MealLog[]>([]);
   const [weightEntries, setWeightEntries] = useState<WeightEntry[]>([]);
   const [trainingPlans, setTrainingPlans] = useState<TrainingPlan[]>([]);
+  const [trainingExerciseDefinitions, setTrainingExerciseDefinitions] = useState<TrainingExerciseDefinition[]>([]);
   const [trainingSessions, setTrainingSessions] = useState<TrainingSession[]>([]);
   const [shoppingList, setShoppingList] = useState<ShoppingListItem[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -2070,6 +2077,7 @@ export default function App() {
       setNutrition({ ...emptyNutrition, date: selectedDate });
       setWeightEntries([]);
       setTrainingPlans([]);
+      setTrainingExerciseDefinitions([]);
       setTrainingSessions([]);
       setApiError("Kein zugeordnetes Profil vorhanden. Bitte ein Profil anlegen oder die Zuordnung pruefen.");
       setLoading(false);
@@ -2101,6 +2109,7 @@ export default function App() {
       load(getMealLogs(), setMealLogs),
       load(getWeightEntries(500, effectiveUserId), setWeightEntries),
       load(getTrainingPlans(500, effectiveUserId), setTrainingPlans),
+      load(getAllTrainingExerciseDefinitions(effectiveUserId), setTrainingExerciseDefinitions),
       load(getAllTrainingSessions(effectiveUserId), setTrainingSessions),
       load(getShoppingList(), setShoppingList),
       load(getCalendarEvents(), setCalendarEvents),
@@ -2206,6 +2215,7 @@ export default function App() {
     setTrainingExerciseForm(initialTrainingExerciseForm);
     setWeightEntries([]);
     setTrainingPlans([]);
+    setTrainingExerciseDefinitions([]);
     setTrainingSessions([]);
   }, [userId]);
 
@@ -3788,7 +3798,7 @@ export default function App() {
   }
 
   async function removeTrainingPlan(planId: number) {
-    if (!window.confirm("Trainingsplan inklusive Uebungen und Einheiten loeschen?")) {
+    if (!window.confirm("Trainingsplan und seine gespeicherten Einheiten löschen?")) {
       return;
     }
     await runAction(async () => {
@@ -3803,24 +3813,24 @@ export default function App() {
   async function submitTrainingExercise(event: FormEvent) {
     event.preventDefault();
     const planId = Number(trainingExerciseForm.plan_id);
-    const name = trainingExerciseForm.name.trim();
-    if (!planId || !name) {
-      setApiError("Bitte Trainingsplan und Uebungsnamen eintragen.");
+    const definitionId = Number(trainingExerciseForm.exercise_definition_id);
+    const plan = trainingPlans.find((item) => item.id === planId);
+    if (!plan || !trainingExerciseDefinitions.some((exercise) => exercise.id === definitionId)) {
+      setApiError("Bitte einen Trainingsplan und eine Übung auswählen.");
       return;
     }
 
     try {
       setApiError(null);
-      const plan = trainingPlans.find((item) => item.id === planId);
+      const position = plan.exercises.reduce((last, exercise) => Math.max(last, exercise.position), -1) + 1;
       const exercise = await createTrainingExercise(planId, {
-        name,
+        exercise_definition_id: definitionId,
         notes: optionalText(trainingExerciseForm.notes),
-        position: plan?.exercises.length ?? 0,
+        position,
       });
       setTrainingExerciseForm({
+        ...initialTrainingExerciseForm,
         plan_id: String(planId),
-        name: "",
-        notes: "",
       });
       setTrainingSessionForm((form) =>
         form.plan_id === String(planId)
@@ -3842,7 +3852,7 @@ export default function App() {
   }
 
   async function removeTrainingExercise(exerciseId: number) {
-    if (!window.confirm("Uebung inklusive gespeicherter Ergebnisse loeschen?")) {
+    if (!window.confirm("Übung aus dem Trainingsplan entfernen?")) {
       return;
     }
     await runAction(async () => {
@@ -3866,7 +3876,7 @@ export default function App() {
       (set) => Number(set.exercise_id) > 0 && Math.trunc(toNumber(set.reps, 0)) > 0,
     );
     if (enteredSets.length === 0) {
-      setApiError("Bitte mindestens eine Uebung mit Wiederholungen erfassen.");
+      setApiError("Bitte mindestens eine Übung mit Wiederholungen erfassen.");
       return;
     }
 
@@ -4531,9 +4541,19 @@ export default function App() {
 
         {activePage === "masterData" && (
           <section className="section master-data-main-section">
-            {activeMasterDataTab === "training" ? (
+            {activeMasterDataTab === "exercises" ? (
+              <TrainingExerciseMaster
+                key={userId}
+                exercises={trainingExerciseDefinitions}
+                onDelete={(id) => runAction(() => deleteTrainingExerciseDefinition(id))}
+                onSave={(values, id) => runAction(() => id === null
+                  ? createTrainingExerciseDefinition(userId, values)
+                  : updateTrainingExerciseDefinition(id, values))}
+              />
+            ) : activeMasterDataTab === "training" ? (
               <TrainingPlanningPanel
                 editingPlanId={editingTrainingPlanId}
+                exerciseDefinitions={trainingExerciseDefinitions}
                 exerciseForm={trainingExerciseForm}
                 onCancelPlanEdit={cancelEditingTrainingPlan}
                 onDeleteExercise={removeTrainingExercise}
@@ -4542,6 +4562,7 @@ export default function App() {
                 onEditPlan={startEditingTrainingPlan}
                 onExerciseFormChange={setTrainingExerciseForm}
                 onExerciseSubmit={submitTrainingExercise}
+                onManageExercises={() => selectMasterDataTab("exercises")}
                 onPlanFormChange={setTrainingPlanForm}
                 onPlanSubmit={submitTrainingPlan}
                 planForm={trainingPlanForm}
@@ -5366,6 +5387,7 @@ type TrainingExerciseHistoryResult = {
   date: string;
   key: string;
   notes?: string | null;
+  planName: string;
   reps: number;
   setIndex: number;
   volume: number;
@@ -5387,23 +5409,44 @@ function previousTrainingSetKey(
 }
 
 type TrainingExerciseHistory = {
+  name: string;
+  planNames: Set<string>;
   results: TrainingExerciseHistoryResult[];
   alternatives: Map<string, { name: string; results: TrainingExerciseHistoryResult[] }>;
 };
 
 const trainingExerciseResultCount = 5;
 
-function collectTrainingExerciseHistory(sessions: TrainingSession[]) {
-  const histories = new Map<number, TrainingExerciseHistory>();
+function collectTrainingExerciseHistory(plans: TrainingPlan[], sessions: TrainingSession[]) {
+  const histories = new Map<string, TrainingExerciseHistory>();
+
+  function addPlanExercise(exercise: TrainingExercise, planName: string) {
+    const key = exercise.exercise_definition_id == null
+      ? `plan-exercise:${exercise.id}`
+      : `exercise:${exercise.exercise_definition_id}`;
+    let history = histories.get(key);
+    if (!history) {
+      history = {
+        name: exercise.name,
+        planNames: new Set(),
+        results: [],
+        alternatives: new Map(),
+      };
+      histories.set(key, history);
+    }
+    history.planNames.add(planName);
+    return history;
+  }
+
+  for (const plan of plans) {
+    for (const exercise of plan.exercises) addPlanExercise(exercise, plan.name);
+  }
+
   for (const session of sortTrainingSessionsNewestFirst(sessions)) {
     const date = getLocalDate(new Date(session.trained_at));
     const sets = [...session.sets].sort((first, second) => first.set_index - second.set_index || first.id - second.id);
     for (const set of sets) {
-      let history = histories.get(set.exercise_id);
-      if (!history) {
-        history = { results: [], alternatives: new Map() };
-        histories.set(set.exercise_id, history);
-      }
+      const history = addPlanExercise(set.exercise, session.plan.name);
 
       let results = history.results;
       if (set.alternative_exercise_name) {
@@ -5421,6 +5464,7 @@ function collectTrainingExerciseHistory(sessions: TrainingSession[]) {
         date,
         key: `${session.id}-${set.id}`,
         notes: set.notes,
+        planName: session.plan.name,
         reps: set.reps,
         setIndex: set.set_index,
         volume: normalizeFractionalQuantityValue(set.weight_kg * set.reps),
@@ -5439,30 +5483,27 @@ function TrainingExerciseHistoryMatrix({
   sessions: TrainingSession[];
 }) {
   const rows = useMemo(() => {
-    const histories = collectTrainingExerciseHistory(sessions);
-    return plans.flatMap((plan) =>
-      plan.exercises.flatMap((exercise) => {
-        const history = histories.get(exercise.id);
-        const alternatives = [...(history?.alternatives ?? [])];
-        const latestAlternative = alternatives[0]?.[1].name;
-        return [
-          {
-            key: String(exercise.id),
-            name: exercise.name,
-            planName: plan.name,
-            substitution: latestAlternative ? `Letzter Tausch: ${latestAlternative}` : "",
-            results: history?.results ?? [],
-          },
-          ...alternatives.map(([key, alternative]) => ({
-            key: `${exercise.id}:${key}`,
-            name: alternative.name,
-            planName: plan.name,
-            substitution: `statt ${exercise.name}`,
-            results: alternative.results,
-          })),
-        ];
-      }),
-    );
+    return [...collectTrainingExerciseHistory(plans, sessions)].flatMap(([key, history]) => {
+      const alternatives = [...history.alternatives];
+      const latestAlternative = alternatives[0]?.[1].name;
+      const planNames = [...history.planNames];
+      return [
+        {
+          key,
+          name: history.name,
+          planNames,
+          substitution: latestAlternative ? `Letzter Tausch: ${latestAlternative}` : "",
+          results: history.results,
+        },
+        ...alternatives.map(([nameKey, alternative]) => ({
+          key: `${key}:${nameKey}`,
+          name: alternative.name,
+          planNames: [...new Set(alternative.results.map((result) => result.planName))],
+          substitution: `statt ${history.name}`,
+          results: alternative.results,
+        })),
+      ];
+    });
   }, [plans, sessions]);
 
   if (rows.length === 0) {
@@ -5477,11 +5518,11 @@ function TrainingExerciseHistoryMatrix({
           <span key={index}>{index + 1}</span>
         ))}
       </div>
-      {rows.map(({ key, name, planName, substitution, results }) => (
+      {rows.map(({ key, name, planNames, substitution, results }) => (
         <article className="training-history-row" key={key}>
           <div className="training-history-exercise">
             <strong title={name}>{name}</strong>
-            <span>{planName}</span>
+            <span title={planNames.join(", ")}>{planNames.join(", ")}</span>
             {substitution && <small className="training-substitution">{substitution}</small>}
           </div>
           {Array.from({ length: trainingExerciseResultCount }, (_, index) => {
@@ -5492,6 +5533,7 @@ function TrainingExerciseHistoryMatrix({
                   {formatNumber(result.weightKg)} kg x {result.reps}
                 </strong>
                 <span>{formatDate(result.date)}</span>
+                {planNames.length > 1 && <small>{result.planName}</small>}
                 <small>
                   Satz {result.setIndex} | {formatNumber(result.volume)} kg
                 </small>
@@ -5509,8 +5551,101 @@ function TrainingExerciseHistoryMatrix({
   );
 }
 
+function TrainingExerciseMaster({
+  exercises,
+  onDelete,
+  onSave,
+}: {
+  exercises: TrainingExerciseDefinition[];
+  onDelete: (id: number) => Promise<boolean>;
+  onSave: (values: TrainingExerciseDefinitionValues, id: number | null) => Promise<boolean>;
+}) {
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [name, setName] = useState("");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  function editExercise(exercise?: TrainingExerciseDefinition) {
+    setEditingId(exercise?.id ?? null);
+    setName(exercise?.name ?? "");
+    setNotes(exercise?.notes ?? "");
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !name.trim()) return;
+    setBusy(true);
+    try {
+      if (await onSave({ name: name.trim(), notes: optionalText(notes) }, editingId)) {
+        editExercise();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(exercise: TrainingExerciseDefinition) {
+    if (busy || !window.confirm(`Übung „${exercise.name}“ löschen?`)) return;
+    setBusy(true);
+    try {
+      if ((await onDelete(exercise.id)) && exercise.id === editingId) editExercise();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="training-layout training-exercise-master">
+      <Panel title={editingId === null ? "Neue Übung" : "Übung bearbeiten"}>
+        <form className="form-grid single-column" onSubmit={(event) => void submit(event)}>
+          <TextInput label="Name" maxLength={200} onChange={setName} required value={name} />
+          <label>
+            <span>Notiz</span>
+            <textarea onChange={(event) => setNotes(event.target.value)} rows={2} value={notes} />
+          </label>
+          <div className="form-actions">
+            {editingId !== null && (
+              <button className="button secondary" disabled={busy} onClick={() => editExercise()} type="button">
+                Abbrechen
+              </button>
+            )}
+            <button className="button primary" disabled={busy || !name.trim()} type="submit">
+              <Check size={16} />
+              {editingId === null ? "Übung anlegen" : "Änderungen speichern"}
+            </button>
+          </div>
+        </form>
+      </Panel>
+      <Panel title="Übungen">
+        <div className="training-exercise-list">
+          {exercises.length === 0 && <EmptyState label="Noch keine Übungen angelegt" />}
+          {exercises.map((exercise) => (
+            <div className="training-exercise-row" key={exercise.id}>
+              <div>
+                <strong>{exercise.name}</strong>
+                {exercise.notes && <span>{exercise.notes}</span>}
+              </div>
+              <div className="row-actions">
+                <button className="icon-button" disabled={busy}
+                  onClick={() => editExercise(exercise)} title="Übung bearbeiten" type="button">
+                  <Pencil size={16} />
+                </button>
+                <button className="icon-button danger" disabled={busy}
+                  onClick={() => void remove(exercise)} title="Übung löschen" type="button">
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
 function TrainingPlanningPanel({
   editingPlanId,
+  exerciseDefinitions,
   exerciseForm,
   onCancelPlanEdit,
   onDeleteExercise,
@@ -5519,6 +5654,7 @@ function TrainingPlanningPanel({
   onEditPlan,
   onExerciseFormChange,
   onExerciseSubmit,
+  onManageExercises,
   onPlanFormChange,
   onPlanSubmit,
   planForm,
@@ -5527,6 +5663,7 @@ function TrainingPlanningPanel({
   sessions,
 }: {
   editingPlanId: number | null;
+  exerciseDefinitions: TrainingExerciseDefinition[];
   exerciseForm: TrainingExerciseForm;
   onCancelPlanEdit: () => void;
   onDeleteExercise: (id: number) => void;
@@ -5535,6 +5672,7 @@ function TrainingPlanningPanel({
   onEditPlan: (plan: TrainingPlan) => void;
   onExerciseFormChange: (value: TrainingExerciseForm) => void;
   onExerciseSubmit: (event: FormEvent) => void;
+  onManageExercises: () => void;
   onPlanFormChange: (value: TrainingPlanForm) => void;
   onPlanSubmit: (event: FormEvent) => void;
   planForm: TrainingPlanForm;
@@ -5578,7 +5716,7 @@ function TrainingPlanningPanel({
                 )}
                 <button className="button primary" type="submit">
                   <Check size={16} />
-                  {editingPlanId === null ? "Plan speichern" : "Aendern"}
+                  {editingPlanId === null ? "Plan speichern" : "Ändern"}
                 </button>
               </div>
             </form>
@@ -5586,10 +5724,10 @@ function TrainingPlanningPanel({
             {plans.length > 0 && (
               <div className="training-subform">
                 <div className="training-subhead">
-                  <strong>Uebung hinterlegen</strong>
+                  <strong>Übung zuordnen</strong>
                   <span>{exercisePlan?.name ?? "Plan"}</span>
                 </div>
-                <form className="form-grid single-column" onSubmit={onExerciseSubmit}>
+                <form className="form-grid single-column training-plan-assignment-form" onSubmit={onExerciseSubmit}>
                   <label>
                     <span>Trainingsplan</span>
                     <select
@@ -5604,7 +5742,7 @@ function TrainingPlanningPanel({
                         (exercisePlan ? String(exercisePlan.id) : "")
                       }
                     >
-                      <option value="">Plan waehlen</option>
+                      <option value="">Plan wählen</option>
                       {plans.map((plan) => (
                         <option key={plan.id} value={plan.id}>
                           {plan.name}
@@ -5612,14 +5750,21 @@ function TrainingPlanningPanel({
                       ))}
                     </select>
                   </label>
-                  <TextInput
-                    label="Uebung"
-                    onChange={(name) => onExerciseFormChange({ ...exerciseForm, name })}
-                    required
-                    value={exerciseForm.name}
-                  />
                   <label>
-                    <span>Notiz</span>
+                    <span>Übung</span>
+                    <select
+                      onChange={(event) => onExerciseFormChange({ ...exerciseForm, exercise_definition_id: event.target.value })}
+                      required
+                      value={exerciseForm.exercise_definition_id}
+                    >
+                      <option value="">Übung wählen</option>
+                      {exerciseDefinitions.map((exercise) => (
+                        <option key={exercise.id} value={exercise.id}>{exercise.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Notiz für diesen Plan</span>
                     <textarea
                       onChange={(event) =>
                         onExerciseFormChange({
@@ -5632,9 +5777,12 @@ function TrainingPlanningPanel({
                     />
                   </label>
                   <div className="form-actions">
-                    <button className="button primary" type="submit">
+                    <button className="button primary" disabled={!exerciseForm.exercise_definition_id} type="submit">
                       <Plus size={16} />
-                      Uebung hinzufuegen
+                      Übung zuordnen
+                    </button>
+                    <button className="button secondary" onClick={onManageExercises} type="button">
+                      Übungen verwalten
                     </button>
                   </div>
                 </form>
@@ -5650,7 +5798,7 @@ function TrainingPlanningPanel({
                         <button
                           className="icon-button danger"
                           onClick={() => onDeleteExercise(exercise.id)}
-                          title="Uebung loeschen"
+                          title="Aus Trainingsplan entfernen"
                           type="button"
                         >
                           <Trash2 size={16} />
@@ -5658,7 +5806,7 @@ function TrainingPlanningPanel({
                       </div>
                     ))
                   ) : (
-                    <EmptyState label="Noch keine Uebungen" />
+                    <EmptyState label="Noch keine Übungen zugeordnet" />
                   )}
                 </div>
               </div>
@@ -5667,16 +5815,16 @@ function TrainingPlanningPanel({
         </div>
 
         <div className="training-column">
-          <Panel title="Trainingsplaene">
+          <Panel title="Trainingspläne">
             <div className="training-plan-list">
               {plans.length === 0 ? (
-                <EmptyState label="Noch keine Trainingsplaene" />
+                <EmptyState label="Noch keine Trainingspläne" />
               ) : (
                 plans.map((plan) => (
                   <article className="training-plan-item" key={plan.id}>
                     <div>
                       <strong>{plan.name}</strong>
-                      <span>{plan.exercises.length} Uebungen</span>
+                      <span>{plan.exercises.length} {plan.exercises.length === 1 ? "Übung" : "Übungen"}</span>
                     </div>
                     <div className="row-actions">
                       <button
@@ -5704,7 +5852,7 @@ function TrainingPlanningPanel({
         </div>
 
         <div className="training-column training-planning-results">
-          <Panel title="Letzte Ergebnisse pro Uebung">
+          <Panel title="Letzte Ergebnisse pro Übung">
             <TrainingExerciseHistoryMatrix plans={plans} sessions={sessions} />
           </Panel>
         </div>
@@ -5883,7 +6031,7 @@ function TrainingPage({
                   required
                   value={sessionForm.plan_id}
                 >
-                  <option value="">Plan waehlen</option>
+                  <option value="">Plan wählen</option>
                   {plans.map((plan) => (
                     <option key={plan.id} value={plan.id}>
                       {plan.name}
@@ -5900,13 +6048,14 @@ function TrainingPage({
 
               <div className="training-set-editor full-width">
                 {selectedPlan === null ? (
-                  <EmptyState label="Bitte zuerst einen Trainingsplan waehlen" />
+                  <EmptyState label="Bitte zuerst einen Trainingsplan wählen" />
                 ) : selectedPlan.exercises.length === 0 ? (
-                  <EmptyState label="Dieser Plan hat noch keine Uebungen" />
+                  <EmptyState label="Dieser Plan hat noch keine Übungen" />
                 ) : (
                   selectedPlan.exercises.map((exercise) => {
                     const alternative = sessionForm.alternative_exercises?.[String(exercise.id)];
                     const alternativeName = trainingAlternativeName(alternative, exercise.name);
+                    const notes = exercise.notes ?? exercise.exercise_definition?.notes;
                     const editingAlternative = alternative !== undefined;
                     const rows = sessionForm.sets
                       .map((set, index) => ({ set, index }))
@@ -5917,7 +6066,7 @@ function TrainingPage({
                           <div className={`training-set-title${alternativeName ? " substituted" : ""}`}>
                             <strong>{alternativeName ?? exercise.name}</strong>
                             {alternativeName && <span>statt {exercise.name}</span>}
-                            {!alternativeName && exercise.notes && <span>{exercise.notes}</span>}
+                            {!alternativeName && notes && <span>{notes}</span>}
                           </div>
                           <div className="training-set-actions">
                             <button
@@ -9352,7 +9501,8 @@ const masterDataTabs: Array<{ id: MasterDataTab; label: string }> = [
   { id: "locations", label: "Standorte" },
   { id: "units", label: "Mengeneinheiten" },
   { id: "groups", label: "Produktgruppen" },
-  { id: "training", label: "Training" },
+  { id: "exercises", label: "Übungen" },
+  { id: "training", label: "Trainingspläne" },
 ];
 
 function MasterDataPanel({

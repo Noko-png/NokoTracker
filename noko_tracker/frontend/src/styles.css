@@ -1318,8 +1318,14 @@ button {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.training-planning-layout {
+.training-planning-layout,
+.training-exercise-master {
   grid-template-columns: minmax(300px, 0.9fr) minmax(0, 1.1fr);
+}
+
+.training-exercise-master .training-exercise-row strong,
+.training-exercise-master .training-exercise-row span {
+  overflow-wrap: anywhere;
 }
 
 .training-planning-results,

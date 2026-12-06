@@ -3,7 +3,7 @@ import re
 from datetime import date, datetime
 from typing import Annotated, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 
 SIMPLE_FRACTION_RE = re.compile(
@@ -1093,25 +1093,71 @@ class WeightEntryRead(WeightEntryBase, ORMBase):
     user: Optional[UserSummary] = None
 
 
-class TrainingExerciseBase(BaseModel):
-    name: str = Field(..., min_length=1, max_length=200)
+TrainingExerciseName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class TrainingExerciseDefinitionBase(BaseModel):
+    name: TrainingExerciseName
+    notes: Optional[str] = None
+
+
+class TrainingExerciseDefinitionCreate(TrainingExerciseDefinitionBase):
+    user_id: Optional[int] = None
+
+
+class TrainingExerciseDefinitionUpdate(BaseModel):
+    name: TrainingExerciseName | None = None
+    notes: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_name(self):
+        if "name" in self.model_fields_set and self.name is None:
+            raise ValueError("Bitte einen Übungsnamen eingeben.")
+        return self
+
+
+class TrainingExerciseDefinitionRead(TrainingExerciseDefinitionBase, ORMBase):
+    id: int
+    user_id: Optional[int] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class TrainingExerciseCreate(BaseModel):
+    exercise_definition_id: Optional[int] = Field(None, gt=0)
+    name: TrainingExerciseName | None = None
     notes: Optional[str] = None
     position: int = Field(0, ge=0)
 
-
-class TrainingExerciseCreate(TrainingExerciseBase):
-    pass
+    @model_validator(mode="after")
+    def validate_exercise(self):
+        if self.exercise_definition_id is None and self.name is None:
+            raise ValueError("Bitte eine Übung auswählen oder einen Übungsnamen eingeben.")
+        return self
 
 
 class TrainingExerciseUpdate(BaseModel):
-    name: Optional[str] = Field(None, min_length=1, max_length=200)
+    exercise_definition_id: Optional[int] = Field(None, gt=0)
+    name: TrainingExerciseName | None = None
     notes: Optional[str] = None
     position: Optional[int] = Field(None, ge=0)
 
+    @model_validator(mode="after")
+    def validate_updates(self):
+        if any(field in self.model_fields_set and getattr(self, field) is None for field in ("exercise_definition_id", "name", "position")):
+            raise ValueError("Übung und Position müssen angegeben sein.")
+        return self
 
-class TrainingExerciseRead(TrainingExerciseBase, ORMBase):
+
+class TrainingExerciseRead(ORMBase):
     id: int
     plan_id: int
+    name: str = Field(validation_alias=AliasChoices("resolved_name", "name"))
+    notes: Optional[str] = None
+    position: int
+    exercise_definition_id: Optional[int] = None
+    exercise_definition: TrainingExerciseDefinitionRead | None = None
+    archived: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -1142,6 +1188,11 @@ class TrainingPlanRead(TrainingPlanBase, ORMBase):
     updated_at: datetime
     user: Optional[UserSummary] = None
     exercises: list[TrainingExerciseRead] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def include_active_exercises(self):
+        self.exercises = [exercise for exercise in self.exercises if not exercise.archived]
+        return self
 
 
 def normalize_alternative_exercise_name(value):

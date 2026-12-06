@@ -6,11 +6,15 @@ import sqlite3
 from collections import Counter
 
 from .. import models, schemas
+from .training_catalog import backfill_training_exercise_definitions
 
 
 DATA_GROUPS = {
     "weight": ("Gewichtsdaten", {"weight_entries"}),
-    "training": ("Training", {"training_plans", "training_exercises", "training_sessions", "training_session_sets"}),
+    "training": ("Training", {
+        "training_plans", "training_exercise_definitions", "training_exercises",
+        "training_sessions", "training_session_sets",
+    }),
     "calendar": ("Kalender und ToDos", {
         "calendar_groups", "calendar_events", "calendar_event_exclusions",
         "calendar_event_shifts", "calendar_event_training_plans",
@@ -122,6 +126,8 @@ class DataTransfer:
                     if table.name == "meal_inventory_bookings" and "inventory" not in groups:
                         continue
                     self.copy_row(table.name, row)
+        if "training" in groups:
+            self.counts["training_exercise_definitions"] += backfill_training_exercise_definitions(self.target)
         self.check_links()
 
     def add_recipes(self, recipe_ids: list[int]):

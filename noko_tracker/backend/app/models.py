@@ -69,6 +69,11 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    training_exercise_definitions = relationship(
+        "TrainingExerciseDefinition",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
     training_sessions = relationship(
         "TrainingSession",
         back_populates="user",
@@ -606,6 +611,17 @@ class TrainingPlan(TimestampMixin, Base):
     )
 
 
+class TrainingExerciseDefinition(TimestampMixin, Base):
+    __tablename__ = "training_exercise_definitions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(200), nullable=False, index=True)
+    notes = Column(Text, nullable=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+
+    user = relationship("User", back_populates="training_exercise_definitions")
+
+
 class TrainingExercise(TimestampMixin, Base):
     __tablename__ = "training_exercises"
 
@@ -619,8 +635,13 @@ class TrainingExercise(TimestampMixin, Base):
     name = Column(String(200), nullable=False, index=True)
     notes = Column(Text, nullable=True)
     position = Column(Integer, default=0, nullable=False, index=True)
+    exercise_definition_id = Column(
+        Integer, ForeignKey("training_exercise_definitions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    archived = Column(Boolean, default=False, server_default="0", nullable=False)
 
     plan = relationship("TrainingPlan", back_populates="exercises")
+    exercise_definition = relationship("TrainingExerciseDefinition")
     sets = relationship(
         "TrainingSessionSet",
         back_populates="exercise",
@@ -630,6 +651,10 @@ class TrainingExercise(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("position >= 0", name="ck_training_exercise_position_non_negative"),
     )
+
+    @property
+    def resolved_name(self):
+        return self.exercise_definition.name if self.exercise_definition else self.name
 
 
 class TrainingSession(TimestampMixin, Base):

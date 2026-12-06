@@ -11,6 +11,7 @@ from sqlalchemy.exc import OperationalError
 from . import crud, models
 from .database import DATABASE_URL, SessionLocal, engine
 from .services.inventory_stock import repair_prepared_serving_units
+from .services.training_catalog import migrate_training_exercise_catalog
 from .security import LOCAL_FRONTEND_ORIGINS, install_security, migrate_security_schema
 from .routers import (
     backups,
@@ -181,10 +182,12 @@ def migrate_sqlite_training_schema() -> None:
     if not DATABASE_URL.startswith("sqlite"):
         return
 
-    columns = {column["name"] for column in inspect(engine).get_columns("training_session_sets")}
-    if "alternative_exercise_name" not in columns:
-        with engine.begin() as connection:
+    with engine.begin() as connection:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        columns = {column["name"] for column in inspect(connection).get_columns("training_session_sets")}
+        if "alternative_exercise_name" not in columns:
             connection.execute(text("ALTER TABLE training_session_sets ADD COLUMN alternative_exercise_name VARCHAR(200)"))
+        migrate_training_exercise_catalog(connection.connection.driver_connection)
 
 
 migrate_sqlite_training_schema()
@@ -961,7 +964,7 @@ ensure_default_user()
 app = FastAPI(
     title="Heim-ERP Backend",
     description="Backend API fuer ein privates Heim-ERP mit Kalender, Vorrat, Rezepten, Mahlzeiten und Einkaufsliste.",
-    version="3.1.54",
+    version="3.1.55",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -1012,6 +1015,7 @@ app.include_router(dashboard.router)
 app.include_router(weight.router)
 app.include_router(training.plans_router)
 app.include_router(training.exercises_router)
+app.include_router(training.exercise_definitions_router)
 app.include_router(training.sessions_router)
 
 
