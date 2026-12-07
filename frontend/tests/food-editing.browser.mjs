@@ -333,6 +333,11 @@ async function assertFoodPortionConversion(kilogram) {
   await fill(conversion, "Ausgangseinheit", "Portion");
   await fill(conversion, "Menge", "70");
   await fill(conversion, "Zieleinheit", "g");
+  await click(`${foodForm} [title="Umrechnung hinzufügen"]`);
+  const secondConversion = `${conversion}:last-child`;
+  await fill(secondConversion, "Ausgangseinheit", "Schale");
+  await fill(secondConversion, "Menge", "0.07");
+  await fill(secondConversion, "Zieleinheit", "kg");
   await click(`${foodForm} button[type=submit]`);
   await waitFor(`!document.querySelector('${foodForm}')`);
 
@@ -342,8 +347,9 @@ async function assertFoodPortionConversion(kilogram) {
   assert.equal(updatedRice.serving_unit, "g");
   assert.deepEqual(updatedRice.conversions.map(({ unit, quantity, target_unit }) => ({ unit, quantity, target_unit })), [
     { unit: "Portion", quantity: 70, target_unit: "g" },
+    { unit: "Schale", quantity: 0.07, target_unit: "kg" },
   ]);
-  await waitFor(`(${riceRow})?.textContent.includes('1 Portion = 70 g')`);
+  await waitFor(`(${riceRow})?.cells[4].textContent.trim() === '1 kg = 1000 g'`);
   await evaluate(`(${editRice}).click()`);
   assert.equal(await readField(conversion, "Ausgangseinheit"), "Portion");
   assert.equal(await readField(conversion, "Menge"), "70");
@@ -354,7 +360,7 @@ async function assertFoodPortionConversion(kilogram) {
   await clickButton(".inventory-overview-header", "Bestand hinzufügen");
   await fill(stockForm, "Lebensmittel", rice.name);
   await waitFor(`(${field(stockForm, "Einheit")}).value === 'kg'`);
-  await assertStockFoodRestrictions(["kg", "g", "Portion"]);
+  await assertStockFoodRestrictions(["kg", "g", "Portion", "Schale"]);
   await fill(stockForm, "Einheit", "Portion");
   await fill(stockForm, "Menge", "2");
   await click(`${stockForm} button[type=submit]`);
@@ -371,12 +377,32 @@ async function assertFoodPortionConversion(kilogram) {
   const ingredientForm = ".recipe-builder-add-ingredient";
   await fill(ingredientForm, "Lebensmittel", rice.name);
   const ingredientUnits = await evaluate(`Array.from((${field(ingredientForm, "Einheit")}).options, option => option.value).filter(Boolean)`);
-  assert.deepEqual(ingredientUnits, ["kg", "g", "Portion"]);
+  assert.deepEqual(ingredientUnits, ["kg", "g", "Portion", "Schale"]);
   await fill(ingredientForm, "Einheit", "Portion");
   await fill(ingredientForm, "Menge", "1");
   await click(`${ingredientForm} button[type=submit]`);
   await setInputValue("document.querySelector('input[aria-label=Portionsanzahl]')", "1");
   await waitFor("document.querySelector('.recipe-builder-nutrition-card > span')?.textContent.trim() === '245 kcal pro Portion'");
+
+  await click('[title="Kalorientracker"]');
+  await click(".nutrition-hour-add");
+  const trackerSearch = "document.querySelector('.nutrition-sheet-search input')";
+  await waitFor(`Boolean(${trackerSearch})`);
+  await setInputValue(trackerSearch, rice.name);
+  const trackerResult = `Array.from(document.querySelectorAll('.nutrition-pick-item'))
+    .find(button => button.querySelector('strong')?.textContent === ${JSON.stringify(rice.name)})`;
+  await waitFor(`Boolean(${trackerResult})`);
+  await evaluate(`(${trackerResult}).click()`);
+  const trackerQuantity = "document.querySelector('.nutrition-quantity-box input')";
+  const displayedConversion = "document.querySelector('.nutrition-quantity-conversion')";
+  await clickButton(".nutrition-unit-row", "Portion");
+  await waitFor(`${displayedConversion}?.textContent.trim() === 'Entspricht 70 g'`);
+  await setInputValue(trackerQuantity, "2");
+  await waitFor(`${displayedConversion}?.textContent.trim() === 'Entspricht 140 g'`);
+  await clickButton(".nutrition-unit-row", "Schale");
+  await waitFor(`${displayedConversion}?.textContent.trim() === 'Entspricht 140 g'`);
+  await clickButton(".nutrition-unit-row", "g");
+  await waitFor(`!${displayedConversion}`);
 }
 
 try {
@@ -1073,7 +1099,7 @@ try {
       console.log("PASS mobile keyboard overlay: shopping and tracker suggestions stay above the keyboard without a viewport resize, including tap selection");
     }
     await assertFoodPortionConversion(kilogram);
-    console.log(`PASS ${width}px two-way food conversion: save 1 portion = 70 g, stock in kg and recipe calories per portion`);
+    console.log(`PASS ${width}px two-way food conversion: only the main conversion in master data, stock in kg, recipe calories per portion and live tracker grams`);
   }
 } finally {
   await send("Page.navigate", { url: "about:blank" });

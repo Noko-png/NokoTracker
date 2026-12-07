@@ -616,7 +616,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.60";
+const appVersion = "3.1.61";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -1445,24 +1445,30 @@ function readStoredTrainingSessionDraft(key: string) {
   }
 }
 
-function formatServingConversion(
+function formatPrimaryServingConversion(
   productUnit: string,
-  item: Pick<InventoryItem | Food, "serving_size" | "serving_unit" | "brand" | "category"> & {
-    conversions?: Array<Pick<Food["conversions"][number], "quantity" | "unit" | "target_unit">>;
-  },
+  item: Pick<InventoryItem | Food, "serving_size" | "serving_unit" | "brand" | "category">,
 ) {
   const preparedGramConversion = item.brand === "Zubereitet" && item.category === "Gericht"
     && normalizedUnitName(productUnit) === "portion" && normalizedUnitName(item.serving_unit) === "g";
   const mainQuantity = preparedGramConversion
     ? formatNumber(item.serving_size, 0)
     : formatFractionalQuantity(item.serving_size);
-  const mainConversion = `${mainQuantity} ${item.serving_unit}`;
+  return `1 ${productUnit} = ${mainQuantity} ${item.serving_unit}`;
+}
+
+function formatServingConversion(
+  productUnit: string,
+  item: Parameters<typeof formatPrimaryServingConversion>[1] & {
+    conversions?: Array<Pick<Food["conversions"][number], "quantity" | "unit" | "target_unit">>;
+  },
+) {
   const conversions = (item.conversions ?? []).filter((conversion) => conversion.quantity > 0 && conversion.unit.trim());
   const extraConversions = conversions.filter((conversion) => !conversion.target_unit)
     .map((conversion) => `${formatFractionalQuantity(conversion.quantity)} ${conversion.unit}`);
   const fixedConversions = conversions.filter((conversion) => conversion.target_unit)
     .map((conversion) => `1 ${conversion.unit} = ${formatFractionalQuantity(conversion.quantity)} ${conversion.target_unit}`);
-  const primaryConversion = [`1 ${productUnit}`, mainConversion, ...extraConversions].join(" = ");
+  const primaryConversion = [formatPrimaryServingConversion(productUnit, item), ...extraConversions].join(" = ");
   return [primaryConversion, ...fixedConversions].join(" · ");
 }
 
@@ -10312,7 +10318,7 @@ function MasterDataPanel({
                           </td>
                           <td>{storageLocation}</td>
                           <td>{formatFractionalQuantity(food.minimum_quantity ?? 0)}</td>
-                          <td>{formatServingConversion(getFoodUnitName(food), food)}</td>
+                          <td>{formatPrimaryServingConversion(getFoodUnitName(food), food)}</td>
                           <td>{productGroup?.name ?? food.category ?? "-"}</td>
                           <td>{food.brand ?? "-"}</td>
                         </tr>
@@ -11375,6 +11381,29 @@ function foodQuantityFromGrams(
 ) {
   const gramsPerUnit = foodGramsPerUnit(food, productUnitNameForFood(food, productUnits), unit);
   return Math.max(grams, 0) / (gramsPerUnit ?? 1);
+}
+
+function formatAdditionalFoodQuantity(food: Food, amount: string, unit: string, productUnits: ProductUnit[]) {
+  const quantity = toQuantityNumber(amount);
+  if (!Number.isFinite(quantity) || quantity <= 0) return null;
+
+  const currentUnit = normalizedUnitName(unit);
+  const conversion = food.conversions?.find((row) => row.quantity > 0 && normalizedUnitName(row.unit) === currentUnit);
+  if (!conversion) return null;
+
+  const primaryUnit = productUnitNameForFood(food, productUnits);
+  const targetUnit = conversion.target_unit;
+  const referenceUnit = targetUnit && normalizedUnitName(targetUnit) !== normalizedUnitName(primaryUnit)
+    ? targetUnit
+    : food.serving_unit;
+  if (currentUnit === normalizedUnitName(referenceUnit)) return null;
+
+  const selectedFactor = foodGramsPerUnit(food, primaryUnit, unit);
+  const referenceFactor = foodGramsPerUnit(food, primaryUnit, referenceUnit);
+  if (!selectedFactor || !referenceFactor) return null;
+
+  const converted = quantity * selectedFactor / referenceFactor;
+  return Number.isFinite(converted) ? `${formatFractionalQuantity(converted)} ${referenceUnit}` : null;
 }
 
 function getIngredientWeight(
@@ -12812,6 +12841,9 @@ function NutritionPage({
     (form.kind === "quick"
       ? form.quick_name.trim() || "Quick-Add"
       : "Lebensmittel auswaehlen");
+  const selectedFoodQuantity = selectedFood && sheetMode === "details"
+    ? formatAdditionalFoodQuantity(selectedFood, form.quantity, form.unit, productUnits)
+    : null;
 
   function emptyNutritionValues(): MacroValues {
     return { calories: 0, protein: 0, fat: 0, carbs: 0 };
@@ -14056,19 +14088,28 @@ function NutritionPage({
                   </>
                 ) : (
                   <>
-                    <label className="nutrition-quantity-box">
-                      <input
-                        inputMode="decimal"
-                        onChange={(event) =>
-                          onFormChange({ ...form, quantity: event.target.value })
-                        }
-                        pattern={fractionNumberPattern}
-                        required
-                        title="Zahl oder Bruch, z.B. 2/3"
-                        value={form.quantity}
-                      />
-                      <span>{form.unit}</span>
-                    </label>
+                    <div className="nutrition-quantity-field">
+                      <label className="nutrition-quantity-box">
+                        <input
+                          aria-describedby={selectedFoodQuantity ? "nutrition-quantity-conversion" : undefined}
+                          aria-label="Menge"
+                          inputMode="decimal"
+                          onChange={(event) =>
+                            onFormChange({ ...form, quantity: event.target.value })
+                          }
+                          pattern={fractionNumberPattern}
+                          required
+                          title="Zahl oder Bruch, z.B. 2/3"
+                          value={form.quantity}
+                        />
+                        <span>{form.unit}</span>
+                      </label>
+                      {selectedFoodQuantity && (
+                        <output className="nutrition-quantity-conversion" id="nutrition-quantity-conversion">
+                          Entspricht {selectedFoodQuantity}
+                        </output>
+                      )}
+                    </div>
                     <div className="nutrition-unit-row">
                       {(form.kind === "food"
                         ? foodUnitOptions(selectedFood, productUnits, form.unit)

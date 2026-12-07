@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.61
+
+- Die Lebensmittelübersicht in den Stammdaten zeigt je Lebensmittel die Hauptumrechnung.
+- Der Kalorientracker zeigt bei zusätzlichen Einheiten die umgerechnete Menge direkt am Mengenfeld an.
+
 ## 3.1.60
 
 - Lebensmittel können zusätzliche Umrechnungen mit eigener Ausgangs- und Zieleinheit haben, etwa 1 Portion = 70 g für Reis mit kg als Bestandseinheit.
