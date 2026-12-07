@@ -12,6 +12,7 @@ import {
   configuredConversionUnitNames,
   configuredUnitNames,
   defaultConversionForProductUnit,
+  foodGramsPerUnit,
   inventorySnapshotGramsPerUnit,
   unitQuantityToGrams,
 } from "./productUnitDefaults";
@@ -94,6 +95,7 @@ import {
   type DatabaseImportOptions,
   type DashboardSummary,
   type Food,
+  type FoodConversionCreate,
   type FoodBarcodeLookup,
   type FoodBarcodePreview,
   type InventoryItem,
@@ -337,6 +339,7 @@ type MasterDataTab = "foods" | "locations" | "units" | "groups" | "exercises" | 
 type RecipeSort = "name" | "tag" | "servings" | "calories" | "calories-desc";
 
 type FoodConversionForm = {
+  source_unit: string;
   quantity: string;
   unit: string;
 };
@@ -613,7 +616,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.59";
+const appVersion = "3.1.60";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -1445,7 +1448,7 @@ function readStoredTrainingSessionDraft(key: string) {
 function formatServingConversion(
   productUnit: string,
   item: Pick<InventoryItem | Food, "serving_size" | "serving_unit" | "brand" | "category"> & {
-    conversions?: Array<Pick<Food["conversions"][number], "quantity" | "unit">>;
+    conversions?: Array<Pick<Food["conversions"][number], "quantity" | "unit" | "target_unit">>;
   },
 ) {
   const preparedGramConversion = item.brand === "Zubereitet" && item.category === "Gericht"
@@ -1454,13 +1457,13 @@ function formatServingConversion(
     ? formatNumber(item.serving_size, 0)
     : formatFractionalQuantity(item.serving_size);
   const mainConversion = `${mainQuantity} ${item.serving_unit}`;
-  const extraConversions = (item.conversions ?? [])
-    .filter((conversion) => conversion.quantity > 0 && conversion.unit.trim())
-    .map(
-      (conversion) =>
-        `${formatFractionalQuantity(conversion.quantity)} ${conversion.unit}`,
-    );
-  return [`1 ${productUnit}`, mainConversion, ...extraConversions].join(" = ");
+  const conversions = (item.conversions ?? []).filter((conversion) => conversion.quantity > 0 && conversion.unit.trim());
+  const extraConversions = conversions.filter((conversion) => !conversion.target_unit)
+    .map((conversion) => `${formatFractionalQuantity(conversion.quantity)} ${conversion.unit}`);
+  const fixedConversions = conversions.filter((conversion) => conversion.target_unit)
+    .map((conversion) => `1 ${conversion.unit} = ${formatFractionalQuantity(conversion.quantity)} ${conversion.target_unit}`);
+  const primaryConversion = [`1 ${productUnit}`, mainConversion, ...extraConversions].join(" = ");
+  return [primaryConversion, ...fixedConversions].join(" · ");
 }
 
 function createProductGroupPayload(form: ProductGroupForm): ProductGroupCreate {
@@ -1737,8 +1740,9 @@ function createFoodFormFromFood(food: Food): FoodForm {
     serving_size: toFormValue(food.serving_size),
     serving_unit: food.serving_unit,
     conversions: (food.conversions ?? []).map((conversion) => ({
+      source_unit: conversion.target_unit ? conversion.unit : "",
       quantity: toFormValue(conversion.quantity),
-      unit: conversion.unit,
+      unit: conversion.target_unit ?? conversion.unit,
     })),
     calories_per_100g: toFormValue(food.calories_per_100g),
     protein_per_100g: toFormValue(food.protein_per_100g),
@@ -1750,8 +1754,9 @@ function createFoodFormFromFood(food: Food): FoodForm {
   };
 }
 
-function createFoodPayload(form: FoodForm) {
+function createFoodPayload(form: FoodForm, productUnits: ProductUnit[]) {
   const barcodes = normalizeBarcodes(form.barcodes);
+  const primaryUnit = productUnits.find((unit) => String(unit.id) === form.product_unit_id)?.name ?? form.serving_unit;
   return {
     name: form.name,
     emoji: form.emoji.trim() || defaultFoodEmoji,
@@ -1768,12 +1773,19 @@ function createFoodPayload(form: FoodForm) {
     price: optionalNumber(form.price),
     serving_size: toNumber(form.serving_size, 100),
     serving_unit: form.serving_unit,
-    conversions: form.conversions
-      .map((conversion) => ({
-        quantity: toQuantityNumber(conversion.quantity, 0),
-        unit: conversion.unit.trim(),
-      }))
-      .filter((conversion) => conversion.quantity > 0 && conversion.unit !== ""),
+    conversions: form.conversions.flatMap<FoodConversionCreate>((conversion) => {
+      const sourceUnit = conversion.source_unit.trim();
+      const targetUnit = conversion.unit.trim();
+      if (!sourceUnit && !targetUnit) return [];
+      const quantity = toQuantityNumber(conversion.quantity, 0);
+      if (!targetUnit || !(quantity > 0)) {
+        throw new Error("Bitte eine positive Menge und eine Zieleinheit für die Umrechnung eingeben.");
+      }
+      if (!sourceUnit || normalizedUnitName(sourceUnit) === normalizedUnitName(primaryUnit)) {
+        return [{ quantity, unit: targetUnit, target_unit: null }];
+      }
+      return [{ quantity, unit: sourceUnit, target_unit: targetUnit }];
+    }),
     calories_per_100g: toNumber(form.calories_per_100g),
     protein_per_100g: toNumber(form.protein_per_100g),
     fat_per_100g: toNumber(form.fat_per_100g),
@@ -2638,7 +2650,7 @@ export default function App() {
     event.preventDefault();
     try {
       setApiError(null);
-      const payload = createFoodPayload(foodForm);
+      const payload = createFoodPayload(foodForm, productUnits);
       if (editingFoodId === null) {
         await createFood(payload);
       } else {
@@ -9875,7 +9887,7 @@ function MasterDataPanel({
   function addFoodConversion() {
     onFoodFormChange({
       ...foodForm,
-      conversions: [...foodForm.conversions, { quantity: "1", unit: "" }],
+      conversions: [...foodForm.conversions, { source_unit: "", quantity: "1", unit: "" }],
     });
   }
 
@@ -10659,7 +10671,7 @@ function MasterDataPanel({
                       <button
                         className="icon-button compact"
                         onClick={addFoodConversion}
-                        title="Umrechnung hinzufuegen"
+                        title="Umrechnung hinzufügen"
                         type="button"
                       >
                         <Plus size={15} />
@@ -10670,22 +10682,36 @@ function MasterDataPanel({
                     ) : (
                       foodForm.conversions.map((conversion, index) => (
                         <div className="food-conversion-row" key={index}>
+                          <label>
+                            <span>Ausgangseinheit</span>
+                            <span className="food-conversion-source">
+                              <span aria-hidden="true">1</span>
+                              <input
+                                maxLength={32}
+                                onChange={(event) => updateFoodConversion(index, { source_unit: event.target.value })}
+                                placeholder={selectedFoodProductUnitName}
+                                value={conversion.source_unit}
+                              />
+                            </span>
+                          </label>
                           <NumberInput
-                            label={`1 ${selectedFoodProductUnitName} =`}
+                            label="Menge"
                             onChange={(quantity) =>
                               updateFoodConversion(index, { quantity })
                             }
+                            step="any"
                             value={conversion.quantity}
                           />
                           <TextInput
-                            label="Einheit"
+                            label="Zieleinheit"
+                            maxLength={32}
                             onChange={(unit) => updateFoodConversion(index, { unit })}
                             value={conversion.unit}
                           />
                           <button
                             className="icon-button danger compact"
                             onClick={() => removeFoodConversion(index)}
-                            title="Umrechnung loeschen"
+                            title="Umrechnung löschen"
                             type="button"
                           >
                             <Trash2 size={15} />
@@ -11281,8 +11307,6 @@ type RecipeIngredientPreview = {
   unit: string;
 };
 
-const servingAliasUnits = new Set(["serving", "servings", "portion", "portions"]);
-
 function normalizedUnitName(unit?: string | null) {
   return (unit ?? "").trim().toLowerCase();
 }
@@ -11318,40 +11342,13 @@ function foodUnitOptions(
   productUnits: ProductUnit[] = [],
   currentUnit = "",
 ) {
-  const foodUnits = new Set((food ? [
-    productUnitNameForFood(food, productUnits),
-    food.serving_unit,
-    ...(food.conversions ?? []).filter((conversion) => conversion.quantity > 0).map((conversion) => conversion.unit),
-  ] : []).map(normalizedUnitName));
-  const units = configuredUnitNames(productUnits).filter(
-    (unit) => unitQuantityToGrams(1, unit) !== null || foodUnits.has(normalizedUnitName(unit)),
+  const declaredUnits = food ? foodInventoryUnitNames(food, productUnits) : [];
+  const unitNames = new Set(declaredUnits.map(normalizedUnitName));
+  const configuredUnits = productUnits.filter(
+    ({ name }) => unitQuantityToGrams(1, name) !== null || unitNames.has(normalizedUnitName(name)),
   );
+  const units = configuredUnitNames([...configuredUnits, ...declaredUnits.map((name) => ({ name }))]);
   return unitOptionsWithCurrent(units, currentUnit, Boolean(food));
-}
-
-function foodServingSizeInGrams(
-  food: Pick<Food, "serving_size" | "serving_unit">,
-) {
-  return (
-    unitQuantityToGrams(
-      normalizeFractionalQuantityValue(food.serving_size),
-      food.serving_unit,
-    ) ?? normalizeFractionalQuantityValue(food.serving_size)
-  );
-}
-
-function foodConversionQuantityForUnit(
-  food: { conversions?: Array<Pick<Food["conversions"][number], "quantity" | "unit">> },
-  unit: string,
-) {
-  const normalizedUnit = normalizedUnitName(unit);
-  const conversion = (food.conversions ?? []).find(
-    (item) => normalizedUnitName(item.unit) === normalizedUnit,
-  );
-  if (!conversion || conversion.quantity <= 0) {
-    return null;
-  }
-  return normalizeFractionalQuantityValue(conversion.quantity);
 }
 
 function foodQuantityToGrams(
@@ -11363,30 +11360,8 @@ function foodQuantityToGrams(
   unit: string,
   productUnits: ProductUnit[] = [],
 ) {
-  const normalizedQuantity = normalizeFractionalQuantityValue(quantity);
-  const directGrams = unitQuantityToGrams(normalizedQuantity, unit);
-  if (directGrams !== null) {
-    return directGrams;
-  }
-
-  const normalizedUnit = normalizedUnitName(unit);
-  const servingSize = foodServingSizeInGrams(food);
-  const conversionQuantity = foodConversionQuantityForUnit(food, unit);
-  if (conversionQuantity !== null && servingSize > 0) {
-    return (normalizedQuantity * servingSize) / conversionQuantity;
-  }
-
-  const normalizedProductUnit = normalizedUnitName(
-    productUnitNameForFood(food, productUnits),
-  );
-  if (
-    servingAliasUnits.has(normalizedUnit) ||
-    (normalizedProductUnit && normalizedUnit === normalizedProductUnit)
-  ) {
-    return servingSize * normalizedQuantity;
-  }
-
-  return normalizedQuantity;
+  const grams = foodGramsPerUnit(food, productUnitNameForFood(food, productUnits), unit);
+  return normalizeFractionalQuantityValue(quantity) * (grams ?? 1);
 }
 
 function foodQuantityFromGrams(
@@ -11398,30 +11373,8 @@ function foodQuantityFromGrams(
   unit: string,
   productUnits: ProductUnit[] = [],
 ) {
-  const safeGrams = Math.max(grams, 0);
-  const normalizedUnit = normalizedUnitName(unit);
-  const gramsPerUnit = unitQuantityToGrams(1, unit);
-  if (gramsPerUnit !== null) {
-    return safeGrams / gramsPerUnit;
-  }
-
-  const servingSize = foodServingSizeInGrams(food);
-  const conversionQuantity = foodConversionQuantityForUnit(food, unit);
-  if (conversionQuantity !== null && servingSize > 0) {
-    return (safeGrams / servingSize) * conversionQuantity;
-  }
-
-  const normalizedProductUnit = normalizedUnitName(
-    productUnitNameForFood(food, productUnits),
-  );
-  if (
-    servingAliasUnits.has(normalizedUnit) ||
-    (normalizedProductUnit && normalizedUnit === normalizedProductUnit)
-  ) {
-    return servingSize > 0 ? safeGrams / servingSize : safeGrams;
-  }
-
-  return safeGrams;
+  const gramsPerUnit = foodGramsPerUnit(food, productUnitNameForFood(food, productUnits), unit);
+  return Math.max(grams, 0) / (gramsPerUnit ?? 1);
 }
 
 function getIngredientWeight(

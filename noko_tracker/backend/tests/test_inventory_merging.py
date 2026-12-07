@@ -72,6 +72,59 @@ class InventoryMergingTest(unittest.TestCase):
         self.assertEqual(merged["product_unit_id"], self.kilogram["id"])
         self.assertEqual((merged["serving_size"], merged["serving_unit"]), (first["serving_size"], first["serving_unit"]))
 
+    def test_explicit_portion_weight_works_in_inventory_shopping_recipes_and_meals(self):
+        self.food = self.call("POST", "/foods", {
+            "name": "Reis", "product_unit_id": self.kilogram["id"], "serving_size": 1000, "serving_unit": "g",
+            "calories_per_100g": 360, "conversions": [{"unit": "Portion", "quantity": 70, "target_unit": "g"}],
+        }, status=201)
+        food_id = self.food["id"]
+        row, = self.call("GET", f"/foods/{food_id}")["conversions"]
+        self.assertEqual((row["unit"], row["quantity"], row["target_unit"]), ("Portion", 70, "g"))
+        first = self.store(1, "kg")
+        merged = self.store(2, "Portion")
+        stock_url = f'/inventory/{first["id"]}'
+        self.assertEqual((merged["id"], merged["quantity"], merged["unit"]), (first["id"], 1.14, "kg"))
+
+        self.call("POST", "/shopping-list", {
+            "name": "Reis", "food_id": food_id, "quantity": 2, "unit": "Portion", "is_checked": True,
+        }, status=201)
+        self.call("POST", "/shopping-list/import-to-inventory", {"purchase_date": "2026-11-18"})
+        self.assertEqual(self.call("GET", stock_url)["quantity"], 1.28)
+
+        recipe = self.call("POST", "/recipes", {
+            "name": "Reisschale", "servings": 1, "ingredients": [{"food_id": food_id, "quantity": 1, "unit": "Portion"}],
+        }, status=201)
+        prepared = self.call("POST", f'/recipes/{recipe["id"]}/prepare', status=201)
+        self.assertEqual((prepared["inventory_item"]["serving_size"], prepared["inventory_item"]["serving_unit"]), (70, "g"))
+        self.assertEqual(self.call("GET", stock_url)["quantity"], 1.21)
+
+        meal = self.call("POST", "/meals/logs", {
+            "food_id": food_id, "quantity": 2, "unit": "Portion", "deduct_inventory": True,
+            "booking_key": "rice-portion-meal-booking",
+        }, status=201)
+        self.assertEqual(self.call("GET", stock_url)["quantity"], 1.07)
+        with Session(self.engine) as db:
+            food = db.get(models.Food, food_id)
+            self.assertEqual(nutrition_service.food_quantity_from_grams(food, 140, "Portion"), 2)
+            self.assertEqual(nutrition_service.calculate_recipe_nutrition(db.get(models.Recipe, recipe["id"]))["calories"], 252)
+            self.assertEqual(nutrition_service.calculate_meal_log_nutrition(db.get(models.MealLog, meal["id"]))["calories"], 504)
+        self.call("DELETE", f'/meals/logs/{meal["id"]}', status=204)
+        self.assertEqual(self.call("GET", stock_url)["quantity"], 1.21)
+
+    def test_conversion_can_reference_another_conversion_and_rejects_unresolvable_edits(self):
+        food_url = f'/foods/{self.food["id"]}'
+        updated = self.call("PATCH", food_url, {"conversions": [
+            {"unit": "Portion", "quantity": 70, "target_unit": "Gramm"},
+            {"unit": "Schale", "quantity": 2, "target_unit": "portion"},
+        ]})
+        self.assertEqual(self.store(1, "Schale")["quantity"], .14)
+        for target in ("Unbekannt", "Schale"):
+            self.call("PATCH", food_url, {"conversions": [
+                {"unit": "Portion", "quantity": 1, "target_unit": target},
+                {"unit": "Schale", "quantity": 2, "target_unit": "Portion"},
+            ]}, status=422)
+            self.assertEqual(self.call("GET", food_url)["conversions"], updated["conversions"])
+
     def test_stocktaking_is_absolute_and_quantity_changes_use_existing_row(self):
         first = self.store(1000, "g")
         self.store(1, "kg")

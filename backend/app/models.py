@@ -326,6 +326,7 @@ class FoodConversion(TimestampMixin, Base):
     )
     quantity = Column(Float, nullable=False)
     unit = Column(String(32), nullable=False)
+    target_unit = Column(String(32), nullable=True)
 
     food = relationship("Food", back_populates="conversions")
 

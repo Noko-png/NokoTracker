@@ -123,6 +123,7 @@ export type FoodConversion = {
   food_id: number;
   quantity: number;
   unit: string;
+  target_unit?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -130,6 +131,7 @@ export type FoodConversion = {
 export type FoodConversionCreate = {
   quantity: number;
   unit: string;
+  target_unit?: string | null;
 };
 
 export type FoodCreatePayload = Omit<

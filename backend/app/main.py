@@ -256,10 +256,14 @@ def migrate_sqlite_food_conversion_schema() -> None:
     table_names = inspector.get_table_names()
     if "foods" not in table_names:
         return
-    if "food_conversions" in table_names:
-        return
-
     with engine.begin() as connection:
+        connection.execute(text("BEGIN IMMEDIATE"))
+        if inspect(connection).has_table("food_conversions"):
+            columns = {column["name"] for column in inspect(connection).get_columns("food_conversions")}
+            if "target_unit" not in columns:
+                connection.execute(text("ALTER TABLE food_conversions ADD COLUMN target_unit VARCHAR(32)"))
+            return
+
         connection.execute(
             text(
                 "CREATE TABLE IF NOT EXISTS food_conversions ("
@@ -267,6 +271,7 @@ def migrate_sqlite_food_conversion_schema() -> None:
                 "food_id INTEGER NOT NULL, "
                 "quantity FLOAT NOT NULL, "
                 "unit VARCHAR(32) NOT NULL, "
+                "target_unit VARCHAR(32), "
                 "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
                 "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
                 "CONSTRAINT uq_food_conversion_food_unit UNIQUE (food_id, unit), "
@@ -959,7 +964,7 @@ ensure_default_user()
 app = FastAPI(
     title="Heim-ERP Backend",
     description="Backend API fuer ein privates Heim-ERP mit Kalender, Vorrat, Rezepten, Mahlzeiten und Einkaufsliste.",
-    version="3.1.59",
+    version="3.1.60",
     docs_url=None,
     redoc_url=None,
 )

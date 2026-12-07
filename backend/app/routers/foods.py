@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .. import crud, models, schemas
 from ..database import get_db
-from ..services import barcode_service
+from ..services import barcode_service, nutrition_service
 from ..services.unit_defaults import apply_product_unit_defaults
 
 
@@ -64,6 +64,7 @@ def normalized_conversion_payload(
         normalized[normalized_unit(unit)] = {
             "quantity": schemas.normalize_fractional_number(conversion.quantity),
             "unit": unit,
+            "target_unit": conversion.target_unit,
         }
     return list(normalized.values())
 
@@ -82,6 +83,24 @@ def replace_food_conversions(
         db.flush()
     for conversion in normalized_conversion_payload(conversions):
         food.conversions.append(models.FoodConversion(**conversion))
+
+
+def validate_explicit_food_conversions(db: Session, food: models.Food) -> None:
+    explicit = [row for row in food.conversions if row.target_unit]
+    if not explicit:
+        return
+    db.flush()
+    db.expire(food, ["product_unit"])
+    primary_unit = food.product_unit.name if food.product_unit is not None else food.serving_unit
+    for row in explicit:
+        if normalized_unit(row.unit) == normalized_unit(primary_unit) or (
+            nutrition_service._unit_to_grams(1, row.unit) is not None
+        ):
+            raise HTTPException(422, f"Für „{row.unit}“ ist bereits eine Standardumrechnung festgelegt.")
+        if nutrition_service.food_explicit_serving_conversion(food, row.unit) is None:
+            raise HTTPException(
+                422, f"Die Umrechnung von „{row.unit}“ in „{row.target_unit}“ lässt sich nicht auflösen."
+            )
 
 
 def normalize_barcode(value: str) -> str:
@@ -479,6 +498,7 @@ def create_food(food_in: schemas.FoodCreate, db: Session = Depends(get_db)):
         barcode_service.apply_input(db, food, food_in)
         replace_food_conversions(db, food, food_in.conversions)
         db.add(food)
+        validate_explicit_food_conversions(db, food)
         db.commit()
         db.refresh(food)
         return food
@@ -569,6 +589,7 @@ def update_food(food_id: int, food_in: schemas.FoodUpdate, db: Session = Depends
         barcode_service.apply_input(db, food, food_in)
         replace_food_conversions(db, food, food_in.conversions)
         db.add(food)
+        validate_explicit_food_conversions(db, food)
         db.commit()
         db.refresh(food)
         return food

@@ -360,6 +360,7 @@ class CalendarIcsImportResult(BaseModel):
 class FoodConversionBase(BaseModel):
     quantity: float = Field(..., gt=0)
     unit: str = Field(..., min_length=1, max_length=32)
+    target_unit: Optional[str] = Field(None, max_length=32)
 
     @field_validator("quantity", mode="before")
     @classmethod
@@ -370,6 +371,11 @@ class FoodConversionBase(BaseModel):
     @classmethod
     def normalize_unit(cls, value: str):
         return value.strip()
+
+    @field_validator("target_unit")
+    @classmethod
+    def normalize_target_unit(cls, value: str | None):
+        return value.strip() or None if value is not None else None
 
 
 class FoodConversionCreate(FoodConversionBase):

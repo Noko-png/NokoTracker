@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.60
+
+- Lebensmittel können zusätzliche Umrechnungen mit eigener Ausgangs- und Zieleinheit haben, etwa 1 Portion = 70 g für Reis mit kg als Bestandseinheit.
+- Bestand, Gerichte und Kalorientracker nutzen die gespeicherten Umrechnungen auch in Gegenrichtung.
+- Die Trennlinien in den Stammdaten verlaufen auch bei mehrzeiligen Einträgen durchgehend.
+
 ## 3.1.59
 
 - Kalorien werden im Dashboard, im Bestand, bei Gerichten und im Kalorientracker auf ganze kcal gerundet angezeigt.

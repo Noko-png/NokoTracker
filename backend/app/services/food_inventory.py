@@ -26,11 +26,14 @@ def food_serving_conversion(food: models.Food, unit: str) -> tuple[float, str]:
     if physical_quantity is not None:
         target = "ml" if food_unit_key(unit) in {"ml", "l"} else "g"
         return physical_quantity, target
+    explicit = nutrition_service.food_explicit_serving_conversion(food, unit)
+    if explicit is not None:
+        return explicit
     primary_unit = food.product_unit.name if food.product_unit is not None else food.serving_unit
     if food_unit_key(unit) == food_unit_key(food.serving_unit) and food_unit_key(unit) != food_unit_key(primary_unit):
         return 1.0, food.serving_unit
     conversion = next((row for row in food.conversions if (
-        row.quantity > 0 and food_unit_key(row.unit) == food_unit_key(unit)
+        not row.target_unit and row.quantity > 0 and food_unit_key(row.unit) == food_unit_key(unit)
     )), None)
     quantity = conversion.quantity if conversion is not None else 1
     return food.serving_size / quantity, food.serving_unit
@@ -63,6 +66,7 @@ def apply_food_inventory_values(
     if food.product_unit is not None:
         allowed_units.insert(0, food.product_unit.name)
     allowed_units.extend(row.unit for row in food.conversions if row.quantity > 0)
+    allowed_units.extend(row.target_unit for row in food.conversions if row.quantity > 0 and row.target_unit)
     selected_unit = next((unit for unit in allowed_units if (
         food_unit_key(unit) == food_unit_key(requested_unit)
     )), None)

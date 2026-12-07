@@ -40,6 +40,52 @@ export function unitQuantityToGrams(quantity: number, unit?: string | null): num
   return typeof factor === "number" ? quantity * factor : null;
 }
 
+type FoodUnitConversion = {
+  unit: string;
+  quantity: number;
+  target_unit?: string | null;
+};
+
+const servingAliases = new Set(["serving", "servings", "portion", "portions"]);
+
+export function foodGramsPerUnit(
+  food: { serving_size: number; serving_unit: string; conversions?: readonly FoodUnitConversion[] },
+  primaryUnit: string,
+  unit: string,
+): number | null {
+  const primary = primaryUnit.trim().toLowerCase();
+  const serving = food.serving_unit.trim().toLowerCase();
+  const servingGrams = unitQuantityToGrams(food.serving_size, serving) ?? food.serving_size;
+  const visited = new Set<string>();
+
+  function resolve(name: string, allowServingAlias: boolean): number | null {
+    const grams = unitQuantityToGrams(1, name);
+    if (grams !== null) return grams;
+    if (!name || visited.has(name)) return null;
+    visited.add(name);
+
+    const conversion = food.conversions?.find(
+      (row) => row.unit.trim().toLowerCase() === name && Number.isFinite(row.quantity) && row.quantity > 0,
+    );
+    if (conversion) {
+      const target = conversion.target_unit?.trim().toLowerCase();
+      if (!target) return servingGrams > 0 ? servingGrams / conversion.quantity : null;
+
+      const targetGrams = resolve(target, false);
+      if (targetGrams === null) return null;
+      const convertedGrams = conversion.quantity * targetGrams;
+      return Number.isFinite(convertedGrams) && convertedGrams > 0 ? convertedGrams : null;
+    }
+
+    if (name === primary) return servingGrams > 0 ? servingGrams : null;
+    if (name === serving) return 1;
+    if (allowServingAlias && servingAliases.has(name)) return servingGrams > 0 ? servingGrams : null;
+    return null;
+  }
+
+  return resolve(unit.trim().toLowerCase(), true);
+}
+
 export function defaultConversionForProductUnit(
   productUnit: ProductUnitDefault,
   currentSize: string,
@@ -62,7 +108,7 @@ export function defaultConversionForProductUnit(
 export function inventorySnapshotGramsPerUnit(
   item: { unit: string; serving_size?: number; serving_unit?: string },
   foodUnit: string,
-  foodConversions: Array<{ unit: string; quantity: number }>,
+  foodConversions: readonly FoodUnitConversion[],
 ): number | null {
   const unit = item.unit.trim().toLowerCase();
   const hasFoodConversion = foodConversions.some(

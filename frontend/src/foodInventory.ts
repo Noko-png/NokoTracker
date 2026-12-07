@@ -1,7 +1,7 @@
 type FoodInventoryUnits = {
   product_unit_id?: number | null;
   serving_unit: string;
-  conversions?: Array<{ unit: string; quantity: number }>;
+  conversions?: Array<{ unit: string; quantity: number; target_unit?: string | null }>;
 };
 
 export function foodInventoryUnitNames(
@@ -12,7 +12,9 @@ export function foodInventoryUnitNames(
   const units = [
     primaryUnit ?? "",
     food.serving_unit,
-    ...(food.conversions ?? []).filter((conversion) => conversion.quantity > 0).map((conversion) => conversion.unit),
+    ...(food.conversions ?? [])
+      .filter((conversion) => conversion.quantity > 0)
+      .flatMap((conversion) => [conversion.unit, conversion.target_unit ?? ""]),
   ];
   const seen = new Set<string>();
   return units.map((unit) => unit.trim()).filter((unit) => {

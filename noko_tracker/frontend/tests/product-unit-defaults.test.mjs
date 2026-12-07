@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   configuredConversionUnitNames, configuredUnitNames,
-  defaultConversionForProductUnit, unitQuantityToGrams,
+  defaultConversionForProductUnit, foodGramsPerUnit, unitQuantityToGrams,
 } from "../src/productUnitDefaults.ts";
 
 test("unit choices come from configured units without adding known measurement names", () => {
@@ -50,4 +50,42 @@ test("shared defaults are not used when converting already saved food quantities
   assert.equal(unitQuantityToGrams(2, "kg"), 2000);
   assert.equal(unitQuantityToGrams(500, "mg"), 0.5);
   assert.equal(unitQuantityToGrams(2, "Packung"), null);
+});
+
+test("a 70 g portion can be converted to and from the primary kg unit", () => {
+  const food = {
+    serving_size: 1000, serving_unit: "g",
+    conversions: [{ unit: "Portion", quantity: 70, target_unit: "g" }],
+  };
+  const portionGrams = foodGramsPerUnit(food, "kg", " portion ");
+  const kilogramGrams = foodGramsPerUnit(food, "kg", "kg");
+  assert.equal(portionGrams, 70);
+  assert.equal(kilogramGrams, 1000);
+  assert.equal(2 * portionGrams / kilogramGrams, 0.14);
+  assert.equal(0.14 * kilogramGrams / portionGrams, 2);
+});
+
+test("stored quantities in the old direction still work when used by a direct conversion", () => {
+  const food = {
+    serving_size: 500, serving_unit: "ml",
+    conversions: [
+      { unit: "Becher", quantity: 4 },
+      { unit: "Portion", quantity: 2, target_unit: "Becher" },
+    ],
+  };
+  assert.equal(foodGramsPerUnit(food, "Flasche", "Becher"), 125);
+  assert.equal(foodGramsPerUnit(food, "Flasche", "Portion"), 250);
+});
+
+test("cycles and undefined targets are not resolved as food conversions", () => {
+  const food = {
+    serving_size: 1000, serving_unit: "g",
+    conversions: [
+      { unit: "Becher", quantity: 2, target_unit: "Dose" },
+      { unit: "Dose", quantity: 2, target_unit: "Becher" },
+      { unit: "Beutel", quantity: 2, target_unit: "Portion" },
+    ],
+  };
+  assert.equal(foodGramsPerUnit(food, "kg", "Becher"), null);
+  assert.equal(foodGramsPerUnit(food, "kg", "Beutel"), null);
 });

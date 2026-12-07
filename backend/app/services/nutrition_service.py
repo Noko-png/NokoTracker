@@ -1,3 +1,4 @@
+import math
 from datetime import date as date_type, datetime, time, timedelta
 
 from sqlalchemy.orm import Session
@@ -72,7 +73,7 @@ def _product_unit_name(food) -> str:
     return getattr(source, "unit", None) or getattr(food, "unit", None) or ""
 
 
-def _conversion_quantity_for_unit(food, unit: str | None) -> float | None:
+def _food_conversion_for_unit(food, unit: str | None) -> models.FoodConversion | None:
     normalized_unit = _normalized_unit(unit)
     if not normalized_unit:
         return None
@@ -81,10 +82,70 @@ def _conversion_quantity_for_unit(food, unit: str | None) -> float | None:
     for conversion in getattr(source, "conversions", []) or []:
         if _normalized_unit(conversion.unit) != normalized_unit:
             continue
-        quantity = _safe_quantity(conversion.quantity)
-        if quantity > 0:
-            return quantity
+        if _safe_quantity(conversion.quantity) > 0:
+            return conversion
     return None
+
+
+def food_explicit_serving_conversion(food, unit: str) -> tuple[float, str] | None:
+    source = _food_conversion_source(food)
+    conversion = _food_conversion_for_unit(source, unit)
+    if conversion is None or not getattr(conversion, "target_unit", None):
+        return None
+
+    multiplier = _safe_quantity(conversion.quantity)
+    visited = {_normalized_unit(unit)}
+    serving_unit = source.serving_unit
+    primary = _normalized_unit(_product_unit_name(source) or serving_unit)
+    while True:
+        target = conversion.target_unit
+        target_key = _normalized_unit(target)
+        if not target_key or target_key in visited:
+            return None
+        if _unit_to_grams(1, target) is not None:
+            anchor = target
+            break
+        if target_key == primary:
+            multiplier *= source.serving_size
+            anchor = serving_unit
+            break
+        visited.add(target_key)
+        conversion = _food_conversion_for_unit(source, target)
+        if conversion is None:
+            if target_key != _normalized_unit(serving_unit):
+                return None
+            anchor = serving_unit
+            break
+        quantity = _safe_quantity(conversion.quantity)
+        if not getattr(conversion, "target_unit", None):
+            anchor = serving_unit
+            multiplier *= source.serving_size / quantity
+            break
+        multiplier *= quantity
+
+    grams = _unit_to_grams(multiplier, anchor)
+    grams = multiplier if grams is None else grams
+    if not math.isfinite(grams) or grams <= 0:
+        return None
+    return multiplier, anchor
+
+
+def _grams_per_food_unit(food, unit: str) -> float:
+    conversion = food_explicit_serving_conversion(food, unit)
+    if conversion is not None:
+        amount, target = conversion
+        converted = _unit_to_grams(amount, target)
+        return amount if converted is None else converted
+
+    conversion = _food_conversion_for_unit(food, unit)
+    if conversion is not None and not getattr(conversion, "target_unit", None):
+        return food_serving_size_in_grams(food, unit) / _safe_quantity(conversion.quantity)
+
+    product_unit = _normalized_unit(_product_unit_name(food))
+    inventory_unit = _normalized_unit(getattr(food, "unit", None))
+    if unit in SERVING_UNITS or (unit and unit in {product_unit, inventory_unit}):
+        return food_serving_size_in_grams(food, unit)
+    return 1.0
 
 
 def food_serving_size_in_grams(food: models.Food, unit: str | None = None) -> float:
@@ -94,7 +155,7 @@ def food_serving_size_in_grams(food: models.Food, unit: str | None = None) -> fl
     if (
         inventory_unit and _normalized_unit(unit) == inventory_unit
         and inventory_unit != product_unit
-        and _conversion_quantity_for_unit(food, unit) is None
+        and _food_conversion_for_unit(food, unit) is None
     ):
         # A lot can store its own pack size when the linked food uses a different unit.
         source = food
@@ -112,58 +173,16 @@ def food_amount_in_grams(food: models.Food, quantity: float, unit: str | None) -
     if direct_grams is not None:
         return direct_grams
 
-    serving_size = food_serving_size_in_grams(food, normalized_unit)
-    conversion_quantity = _conversion_quantity_for_unit(food, normalized_unit)
-    if conversion_quantity is not None and serving_size > 0:
-        return safe_quantity * serving_size / conversion_quantity
-
-    product_unit = _normalized_unit(_product_unit_name(food))
-    inventory_unit = _normalized_unit(getattr(food, "unit", None))
-    if (
-        normalized_unit in SERVING_UNITS
-        or (product_unit and normalized_unit == product_unit)
-        or (inventory_unit and normalized_unit == inventory_unit)
-    ):
-        return safe_quantity * serving_size
-
-    return safe_quantity
+    return safe_quantity * _grams_per_food_unit(food, normalized_unit)
 
 
 def food_quantity_from_grams(food: models.Food, grams: float, unit: str | None) -> float:
     normalized_unit = _normalized_unit(unit or "g")
     safe_grams = _safe_number(grams)
 
-    if normalized_unit in GRAM_UNITS:
-        return safe_grams
-    if normalized_unit in KILOGRAM_UNITS:
-        return safe_grams / 1000.0
-    if normalized_unit in MILLIGRAM_UNITS:
-        return safe_grams * 1000.0
-    if normalized_unit in MILLILITER_UNITS:
-        return safe_grams
-    if normalized_unit in LITER_UNITS:
-        return safe_grams / 1000.0
-    if normalized_unit in OUNCE_UNITS:
-        return safe_grams / 28.3495
-    if normalized_unit in POUND_UNITS:
-        return safe_grams / 453.592
-
-    serving_size = food_serving_size_in_grams(food, normalized_unit)
-    conversion_quantity = _conversion_quantity_for_unit(food, normalized_unit)
-    if conversion_quantity is not None and serving_size > 0:
-        return safe_grams / serving_size * conversion_quantity
-
-    product_unit = _normalized_unit(_product_unit_name(food))
-    inventory_unit = _normalized_unit(getattr(food, "unit", None))
-    if (
-        normalized_unit in SERVING_UNITS
-        or (product_unit and normalized_unit == product_unit)
-        or (inventory_unit and normalized_unit == inventory_unit)
-    ):
-        if serving_size > 0:
-            return safe_grams / serving_size
-
-    return safe_grams
+    physical_factor = _unit_to_grams(1, normalized_unit)
+    factor = physical_factor if physical_factor is not None else _grams_per_food_unit(food, normalized_unit)
+    return safe_grams / factor if factor > 0 else safe_grams
 
 
 def _empty_nutrition() -> dict[str, float]:

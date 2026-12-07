@@ -459,6 +459,27 @@ class BackupTest(unittest.TestCase):
                         self.assertEqual(shopping.food.product_group.name, "Backwaren")
                         self.assertEqual((shopping.food.product_group.priority, shopping.priority), expected)
 
+    def test_food_conversion_targets_are_preserved_in_full_and_selected_restores(self):
+        source = self.root / "food-conversion-targets.db"
+        with Session(self.create_database(source)) as db:
+            food = models.Food(name="Reis")
+            food.conversions.append(models.FoodConversion(unit="Portion", quantity=70, target_unit="g"))
+            db.add(food)
+            db.commit()
+        current = source.read_bytes()
+        self.execute(source, "ALTER TABLE food_conversions DROP COLUMN target_unit;")
+        legacy = source.read_bytes()
+
+        for options in ({"mode": "selected", "groups": '["foods"]'}, {}):
+            for content, target_unit in ((current, "g"), (legacy, None)):
+                with self.subTest(options=options, target_unit=target_unit):
+                    self.upload(content, **options)
+                    with Session(self.engine) as db:
+                        conversion = db.query(models.FoodConversion).one()
+                        self.assertEqual(conversion.food.name, "Reis")
+                        self.assertEqual((conversion.unit, conversion.quantity), ("Portion", 70))
+                        self.assertEqual(conversion.target_unit, target_unit)
+
     def test_invalid_default_unit_conversion_is_rejected_before_replacing_database(self):
         source = self.unit_conversion_source()
         before = self.target.read_bytes()

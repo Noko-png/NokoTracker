@@ -15,3 +15,14 @@ test("food-defined units remain available without global entries and duplicate n
   };
   assert.deepEqual(foodInventoryUnitNames(food, []), ["ml", "Becher"]);
 });
+
+test("direct conversions offer both explicitly stored units", () => {
+  const food = {
+    product_unit_id: 1, serving_unit: "g",
+    conversions: [
+      { unit: "Portion", quantity: 70, target_unit: "g" },
+      { unit: "Messlöffel", quantity: 2, target_unit: "oz" },
+    ],
+  };
+  assert.deepEqual(foodInventoryUnitNames(food, [{ id: 1, name: "kg" }]), ["kg", "g", "Portion", "Messlöffel", "oz"]);
+});

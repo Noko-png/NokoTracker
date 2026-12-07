@@ -200,6 +200,8 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                 optional_columns.update(LEGACY_COLUMN_DEFAULTS.get(table.name, {}))
                 if table.name == "foods":
                     optional_columns |= FOOD_NUTRIENT_COLUMNS
+                if table.name == "food_conversions":
+                    optional_columns.add("target_unit")
                 if table.name == "product_units":
                     optional_columns |= UNIT_CONVERSION_COLUMNS
                 if table.name == "training_session_sets":

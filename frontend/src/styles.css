@@ -2081,7 +2081,18 @@ button {
 }
 
 .food-conversion-row {
-  grid-template-columns: minmax(0, 1fr) minmax(112px, 0.7fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.65fr) minmax(0, 1fr) auto;
+}
+
+.food-conversion-source {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.food-conversion-source input {
+  min-width: 0;
 }
 
 .food-barcode-row {
@@ -2815,9 +2826,7 @@ th {
 .group-actions-cell,
 .location-actions-cell,
 .unit-actions-cell {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  white-space: nowrap;
 }
 
 .food-action-button,
@@ -2829,9 +2838,17 @@ th {
   justify-content: center;
   width: 30px;
   height: 30px;
+  vertical-align: middle;
   border: 0;
   border-radius: 6px;
   color: #ffffff;
+}
+
+.food-action-button + .food-action-button,
+.group-action-button + .group-action-button,
+.location-action-button + .location-action-button,
+.unit-action-button + .unit-action-button {
+  margin-inline-start: 6px;
 }
 
 .food-action-button.edit,
