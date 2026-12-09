@@ -183,6 +183,28 @@ async function exerciseCatalogIsShared(plans) {
 
   await clickText(sidebar, "Trainingspläne");
   await waitFor(`!!(${field(assignment, "Trainingsplan")}) && !!(${field(assignment, "Übung")})`);
+
+  const planEditor = ".training-plan-form";
+  await fill(assignment, "Trainingsplan", String(plans[0].id));
+  for (const plan of [plans[1], plans[0]]) {
+    await fill(assignment, "Übung", String(definition.id));
+    await fill(assignment, "Standardsätze", "7");
+    const edit = `Array.from(document.querySelectorAll('.training-plan-list .training-plan-item'))
+      .find(row => row.querySelector('strong')?.textContent === ${JSON.stringify(plan.name)})
+      ?.querySelector('[title="Bearbeiten"]')`;
+    await waitFor(`Boolean(${edit})`);
+    await evaluate(`(${edit}).click()`);
+    await waitFor(`(${field(planEditor, "Planname")})?.value === ${JSON.stringify(plan.name)}`);
+    assert.equal(await evaluate(`(${field(assignment, "Trainingsplan")}).value`), String(plan.id));
+    assert.deepEqual(
+      await evaluate("Array.from(document.querySelectorAll('.training-subform .training-exercise-row strong'), name => name.textContent)"),
+      plan.exercises.map((exercise) => exercise.name),
+    );
+    assert.equal(await evaluate(`(${field(assignment, "Übung")}).value`), "");
+    assert.equal(await evaluate(`(${field(assignment, "Standardsätze")}).value`), "3");
+  }
+  await clickText(planEditor, "Abbrechen");
+
   const assignedSlots = [];
   for (const [index, plan] of plans.entries()) {
     const defaultSetCount = [4, 2][index];

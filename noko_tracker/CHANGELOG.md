@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.63
+
+- Der Bearbeiten-Knopf eines Trainingsplans wählt denselben Plan samt Übungen auch unter „Übung zuordnen“ aus.
+
 ## 3.1.62
 
 - Die mobile NokoTracker-Leiste zeigt den Menüknopf rechts.

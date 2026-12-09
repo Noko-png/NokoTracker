@@ -616,7 +616,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.62";
+const appVersion = "3.1.63";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -3846,6 +3846,10 @@ export default function App() {
       name: plan.name,
     });
     setEditingTrainingPlanId(plan.id);
+    const planId = String(plan.id);
+    setTrainingExerciseForm((form) =>
+      form.plan_id === planId ? form : { ...initialTrainingExerciseForm, plan_id: planId },
+    );
   }
 
   function cancelEditingTrainingPlan() {
@@ -6000,7 +6004,10 @@ function TrainingPlanningPanel({
                     <div className="row-actions">
                       <button
                         className="icon-button"
-                        onClick={() => onEditPlan(plan)}
+                        onClick={() => {
+                          if (exercisePlan?.id !== plan.id) setSetCountEdit(null);
+                          onEditPlan(plan);
+                        }}
                         title="Bearbeiten"
                         type="button"
                       >
