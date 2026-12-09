@@ -166,24 +166,25 @@ def _expand_records(events: list[dict], start: datetime, end: datetime, timezone
         try:
             calendar = Calendar.from_ical(event["source"])
             exclusions = {datetime.fromisoformat(value) for value in event["exclusions"]}
+            cutoff = event.get("occurrences_deleted_from")
+            deleted_from = datetime.fromisoformat(cutoff) if cutoff else None
+            original_zone = calendar_zone(event["timezone"] or "Europe/Berlin")
             # Already localized floating values; bypass X-WR-TIMEZONE rewriting
             # so embedded VTIMEZONE definitions retain their original offsets.
             for row in recurring_ical_events.CalendarQuery(calendar).after(start.replace(tzinfo=zone)):
-                if local_datetime(row.decoded("DTSTART"), zone) >= end:
-                    break
-                if str(row.get("STATUS", "")).upper() == "CANCELLED":
-                    continue
-                values = component_values(row, zone)
                 raw_start = row.decoded("DTSTART")
-                original_zone = calendar_zone(event["timezone"] or "Europe/Berlin")
+                if local_datetime(raw_start, zone) >= end:
+                    break
                 stamp = raw_start if isinstance(raw_start, datetime) else datetime.combine(raw_start, time.min)
                 if stamp.tzinfo is None:
                     stamp = stamp.replace(tzinfo=original_zone)
                 stamp = stamp.astimezone(timezone.utc)
-                if values["start_at"] >= end:
+                start_utc = stamp.replace(tzinfo=None)
+                if deleted_from is not None and start_utc >= deleted_from:
                     break
-                if stamp.replace(tzinfo=None) in exclusions or str(row.get("STATUS", "")).upper() == "CANCELLED":
+                if start_utc in exclusions or str(row.get("STATUS", "")).upper() == "CANCELLED":
                     continue
+                values = component_values(row, zone)
                 if len(result) >= MAX_OCCURRENCES:
                     raise HTTPException(422, "Zu viele ICS-Vorkommen. Bitte einen kuerzeren Zeitraum waehlen.")
                 result.append({**values, "id": event["id"], "ics_occurrence_start_utc": stamp})
@@ -231,8 +232,11 @@ def imported_occurrences(db: Session, start: datetime, end: datetime, timezone_n
     events = db.query(models.CalendarEvent).filter(models.CalendarEvent.ics_source.is_not(None)).order_by(models.CalendarEvent.id).all()
     if not events:
         return []
-    records = [{"id": event.id, "title": event.title, "source": event.ics_source, "timezone": event.ics_timezone,
-                "exclusions": [local_time(row.occurrence_start_at).isoformat() for row in event.exclusions]} for event in events]
+    records = [{
+        "id": event.id, "title": event.title, "source": event.ics_source, "timezone": event.ics_timezone,
+        "exclusions": [local_time(row.occurrence_start_at).isoformat() for row in event.exclusions],
+        "occurrences_deleted_from": event.occurrences_deleted_from,
+    } for event in events]
     rows = run_ics_worker("expand", {"events": records, "start": start, "end": end, "timezone": timezone_name})
     by_id = {event.id: event for event in events}
     result = []

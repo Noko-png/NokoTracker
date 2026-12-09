@@ -145,7 +145,7 @@ async function scheduleIsReady(expectedSlots) {
     const expected = ${JSON.stringify(expected)};
     return cards.length === expected.length && expected.every(([date, plan], index) =>
       cards[index].textContent.includes(date) && cards[index].textContent.includes(plan)) &&
-      !document.querySelector('.training-upcoming-item button[disabled]');
+      !document.querySelector('.training-upcoming-item .button.primary[disabled]');
   })()`);
 }
 
@@ -394,6 +394,33 @@ try {
 
     await clickText(".nav-list", "Training");
     await scheduleIsReady([[0, planA], [1, planB], [3, planA], [4, planB]]);
+    if (width < 760) {
+      await assertMobileHorizontalFit(".training-upcoming-item", [".training-occurrence-actions", "button"]);
+    }
+    const advanceButton = "1 Tag vorverlegen";
+    assert.ok(await evaluate(`Array.from(document.querySelectorAll('.training-upcoming-item:nth-child(2) button'))
+      .find(button => button.textContent.trim() === ${JSON.stringify(advanceButton)})?.disabled`),
+      "A training cannot be moved onto the previous unit in the same series");
+    await clickText(".training-upcoming-item:nth-child(3)", advanceButton);
+    await scheduleIsReady([[0, planA], [1, planB], [2, planA], [3, planB]]);
+    await waitFor("document.querySelector('.training-pause-history')?.textContent.includes('Vorverlegung')");
+    const advanced = await request(`/calendar/events/${event.id}`);
+    assert.deepEqual(advanced.shifts.map(({ direction, days }) => [direction, days]), [["advance", 1]]);
+    assert.deepEqual(starts(advanced), [0, 1, 2, 3, 5, 6].map(dateAfter));
+
+    await clickText(".training-upcoming-item:nth-child(4)", "Skip / 1 Tag Pause");
+    await scheduleIsReady([[0, planA], [1, planB], [2, planA], [4, planB]]);
+    const movedRestDay = await request(`/calendar/events/${event.id}`);
+    assert.deepEqual(movedRestDay.shifts.map(({ direction }) => direction), ["advance", "delay"]);
+    assert.deepEqual(starts(movedRestDay), [0, 1, 2, 4, 6, 7].map(dateAfter));
+    await clickText(".topbar-actions", "Aktualisieren");
+    await scheduleIsReady([[0, planA], [1, planB], [2, planA], [4, planB]]);
+    await clickText(".training-pause-history", "Rückgängig");
+    await scheduleIsReady([[0, planA], [1, planB], [2, planA], [3, planB]]);
+    await clickText(".training-pause-history", "Rückgängig");
+    await scheduleIsReady([[0, planA], [1, planB], [3, planA], [4, planB]]);
+    assert.deepEqual((await request(`/calendar/events/${event.id}`)).shifts, []);
+
     await clickText(".training-upcoming-item:first-child", "Skip / 1 Tag Pause");
     await scheduleIsReady([[1, planA], [2, planB], [4, planA], [5, planB]]);
     let shifted = await request(`/calendar/events/${event.id}`);
@@ -522,6 +549,8 @@ try {
     await click(".calendar-nav button[title='Naechster Zeitraum']");
     await waitFor("!!document.querySelector('.selected-day .training-occurrence-actions')");
     assert.equal(await evaluate("document.querySelector('.selected-day .training-plan-label').textContent"), planA.name);
+    assert.ok(await evaluate(`Array.from(document.querySelectorAll('.selected-day .training-occurrence-actions button'))
+      .some(button => button.textContent.trim() === ${JSON.stringify(advanceButton)} && !button.disabled)`));
     await click(".calendar-nav button[title='Naechster Zeitraum']");
     await waitFor("!!document.querySelector('.selected-day .training-occurrence-completed')");
     assert.equal(await evaluate("document.querySelector('.selected-day .training-plan-label').textContent"), planB.name);
@@ -529,12 +558,13 @@ try {
     assert.equal(await evaluate("document.querySelector('.selected-day .training-occurrence-completed').getBoundingClientRect().width > 0"), true,
       "Calendar completion must be visible on mobile as well as desktop");
     assert.equal(await evaluate("document.querySelectorAll('.selected-day .training-occurrence-actions button').length"), 0,
-      "A completed training offers neither another start nor a skip");
+      "A completed training offers no start or shift actions");
     assert.equal(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), true);
     await evaluate("document.querySelector('.selected-day').scrollIntoView({block:'start'})");
     await screenshot(`frontend-screenshot-training-rotation-completed-${width}.png`, ".selected-day");
-    assert.equal(mutations.filter((item) => item.url.endsWith("/skip") && item.method === "POST").length, 2);
-    assert.equal(mutations.filter((item) => item.url.includes("/shifts/") && item.method === "DELETE").length, 1);
+    assert.equal(mutations.filter((item) => item.url.endsWith("/advance") && item.method === "POST").length, 1);
+    assert.equal(mutations.filter((item) => item.url.endsWith("/skip") && item.method === "POST").length, 3);
+    assert.equal(mutations.filter((item) => item.url.includes("/shifts/") && item.method === "DELETE").length, 3);
 
     for (const offset of [-21, -7, -300, -14, -3, -35]) {
       const exerciseId = planA.exercises[0].id;

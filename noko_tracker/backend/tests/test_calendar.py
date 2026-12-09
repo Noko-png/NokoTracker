@@ -1,12 +1,14 @@
 import unittest
 from datetime import datetime
 
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.database import Base
 from app.routers import calendar
+from app.services.calendar_schedule import recurrence_starts
 
 
 class CalendarSuppressionTest(unittest.TestCase):
@@ -124,6 +126,61 @@ class CalendarSuppressionTest(unittest.TestCase):
         self.assertEqual(
             [item.occurrence_start_at for item in work.exclusions], [excluded_start]
         )
+
+    def test_truncating_series_preserves_started_occurrences_and_exclusions(self):
+        work = self.create_work()
+        excluded_start = datetime(2026, 9, 21, 6)
+        calendar.exclude_event_occurrence(
+            work.id, schemas.CalendarEventExclusionRequest(occurrence_start_at=excluded_start), self.db,
+        )
+        cutoff = datetime(2026, 9, 22, 12)
+        response = calendar.truncate_event_series(
+            work.id, schemas.CalendarEventTruncateRequest(cutoff=cutoff), self.db,
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(
+            list(recurrence_starts(work, datetime(2026, 9, 30))),
+            [datetime(2026, 9, 21, 6), datetime(2026, 9, 22, 6)],
+        )
+        self.assertEqual(work.start_at, datetime(2026, 9, 21, 6))
+        self.assertEqual(work.end_at, datetime(2026, 9, 21, 15))
+        self.assertEqual([item.occurrence_start_at for item in work.exclusions], [excluded_start])
+        self.assertEqual(schemas.CalendarEventRead.model_validate(work).occurrences_deleted_from, cutoff)
+
+        calendar.truncate_event_series(
+            work.id, schemas.CalendarEventTruncateRequest(cutoff=datetime(2026, 9, 25, 6)), self.db,
+        )
+        self.assertEqual(work.occurrences_deleted_from, cutoff)
+        calendar.truncate_event_series(
+            work.id, schemas.CalendarEventTruncateRequest(cutoff=datetime(2026, 9, 22, 6)), self.db,
+        )
+        self.assertEqual(list(recurrence_starts(work, datetime(2026, 9, 30))), [excluded_start])
+
+    def test_truncation_respects_the_original_recurrence_end(self):
+        work = self.create_work()
+        until = datetime(2026, 9, 22, 6)
+        calendar.update_event(work.id, schemas.CalendarEventUpdate(recurrence_until=until), self.db)
+        calendar.truncate_event_series(
+            work.id, schemas.CalendarEventTruncateRequest(cutoff=datetime(2026, 9, 24)), self.db,
+        )
+        self.assertEqual(list(recurrence_starts(work, datetime(2026, 9, 30)))[-1], until)
+        self.assertEqual(work.recurrence_until, until)
+
+    def test_truncation_requires_a_series_and_timezone_for_imports(self):
+        item = self.create_work(frequency="none")
+        naive_cutoff = schemas.CalendarEventTruncateRequest(cutoff=datetime(2026, 9, 22))
+        with self.assertRaises(HTTPException) as single:
+            calendar.truncate_event_series(item.id, naive_cutoff, self.db)
+        self.assertEqual(single.exception.status_code, 409)
+
+        item.ics_source = "BEGIN:VEVENT\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n"
+        self.db.commit()
+        with self.assertRaises(HTTPException) as missing_timezone:
+            calendar.truncate_event_series(item.id, naive_cutoff, self.db)
+        self.assertEqual(missing_timezone.exception.status_code, 422)
+        utc_cutoff = schemas.CalendarEventTruncateRequest.model_validate({"cutoff": "2026-09-22T00:00:00+02:00"})
+        self.assertEqual(calendar.truncate_event_series(item.id, utc_cutoff, self.db).status_code, 204)
+        self.assertEqual(item.occurrences_deleted_from, datetime(2026, 9, 21, 22))
 
 
 if __name__ == "__main__":

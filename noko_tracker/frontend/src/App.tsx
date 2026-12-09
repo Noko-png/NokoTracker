@@ -21,7 +21,7 @@ import { RecipeImage, RecipeImageField } from "./RecipeImage";
 import { RecipeImportDialog } from "./RecipeImportDialog";
 import { recipeImageUpdate } from "./recipeImagePath";
 import { watchSearchViewport } from "./searchViewport";
-import { TrainingSchedulePanel, TrainingOccurrenceActions, TrainingPauseHistory, isTrainingOccurrenceCompleted } from "./TrainingSchedulePanel";
+import { TrainingSchedulePanel, TrainingOccurrenceActions, TrainingScheduleHistory, isTrainingOccurrenceCompleted, type TrainingShiftDirection } from "./TrainingSchedulePanel";
 import { TrainingSeriesPlans } from "./TrainingSeriesPlans";
 import { TrainingSpreadsheetView } from "./TrainingSpreadsheetView";
 import { normalizeTrainingExerciseName, trainingAlternativeExercise } from "./trainingSpreadsheet";
@@ -161,6 +161,7 @@ import {
   deleteInventoryItem,
   deleteMealLog,
   deleteCalendarEvent,
+  truncateCalendarSeries,
   deleteCalendarGroup,
   deleteFood,
   deleteProductGroup,
@@ -204,6 +205,7 @@ import {
   increaseInventoryItem,
   lookupFoodByBarcode,
   excludeCalendarOccurrence,
+  advanceCalendarOccurrence,
   skipCalendarOccurrence,
   undoCalendarShift,
   prepareRecipe,
@@ -616,7 +618,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.63";
+const appVersion = "3.1.64";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -3681,14 +3683,15 @@ export default function App() {
     }
   }
 
-  function skipTrainingOccurrence(occurrence: CalendarOccurrence) {
-    return changeTrainingSchedule(() => skipCalendarOccurrence(
+  function shiftTrainingOccurrence(occurrence: CalendarOccurrence, direction: TrainingShiftDirection) {
+    const shift = direction === "advance" ? advanceCalendarOccurrence : skipCalendarOccurrence;
+    return changeTrainingSchedule(() => shift(
       occurrence.event.id,
       `${getLocalDate(occurrence.occurrenceStartAt)}T${formatTimeInput(occurrence.occurrenceStartAt)}:00`,
     ));
   }
 
-  function undoTrainingPause(eventId: number, shiftId: number) {
+  function undoTrainingShift(eventId: number, shiftId: number) {
     return changeTrainingSchedule(() => undoCalendarShift(eventId, shiftId));
   }
 
@@ -3721,17 +3724,15 @@ export default function App() {
     setActivePage("training");
   }
 
-  async function removeCalendarSeries(event: CalendarEvent) {
-    if (
-      isCalendarSeries(event) &&
-      !window.confirm(
-        `Willst du wirklich ALLE Termine der Serie "${event.title}" loeschen?`,
-      )
-    ) {
-      return;
-    }
+  function removeCalendarSeries(event: CalendarEvent, scope: CalendarDeletionScope) {
+    if (scope === "all") return runAction(() => deleteCalendarEvent(event.id));
 
-    await runAction(() => deleteCalendarEvent(event.id));
+    const now = new Date();
+    const seconds = String(now.getSeconds()).padStart(2, "0");
+    const milliseconds = String(now.getMilliseconds()).padStart(3, "0");
+    const cutoff = event.is_ics ? now.toISOString()
+      : `${getLocalDate(now)}T${formatTimeInput(now)}:${seconds}.${milliseconds}`;
+    return runAction(() => truncateCalendarSeries(event.id, cutoff));
   }
 
   async function submitTodo(event: FormEvent) {
@@ -4509,6 +4510,7 @@ export default function App() {
             onTimezoneChange={setCalendarTimezone}
             onImported={loadData}
             icsError={icsError}
+            deletionError={apiError}
             icsSources={calendarEvents.filter(event => event.is_ics)}
             events={calendarVisibleEvents}
             groups={calendarGroups}
@@ -4544,8 +4546,8 @@ export default function App() {
             trainingSessions={trainingSessions}
             trainingScheduleBusy={trainingScheduleBusy}
             onStartTraining={startScheduledTraining}
-            onSkipTraining={skipTrainingOccurrence}
-            onUndoTrainingPause={undoTrainingPause}
+            onShiftTraining={shiftTrainingOccurrence}
+            onUndoTrainingShift={undoTrainingShift}
           />
         )}
 
@@ -4799,8 +4801,8 @@ export default function App() {
             sessions={trainingSessions}
             busy={trainingScheduleBusy}
             onStart={startScheduledTraining}
-            onSkip={skipTrainingOccurrence}
-            onUndo={undoTrainingPause}
+            onShift={shiftTrainingOccurrence}
+            onUndo={undoTrainingShift}
             onSchedule={scheduleTrainingPlan}
           />
           <TrainingPage
@@ -6624,19 +6626,85 @@ function WeightPage({
   );
 }
 
+type CalendarDeletionScope = "all" | "future";
+
+function CalendarSeriesDeleteDialog({ title, error, onCancel, onConfirm }: {
+  title: string;
+  error: string | null;
+  onCancel: () => void;
+  onConfirm: (scope: CalendarDeletionScope) => Promise<boolean>;
+}) {
+  const headingId = useId();
+  const descriptionId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const inFlight = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  async function confirm(scope: CalendarDeletionScope) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setFailed(false);
+    try {
+      if (await onConfirm(scope)) onCancel();
+      else setFailed(true);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      aria-describedby={descriptionId}
+      aria-labelledby={headingId}
+      aria-modal="true"
+      className="modal-panel calendar-series-delete-dialog"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!inFlight.current) onCancel();
+      }}
+      ref={dialogRef}
+      role="alertdialog"
+    >
+      <h2 id={headingId}>Serie löschen?</h2>
+      <p id={descriptionId}>Welche Termine der Serie <strong>{title}</strong> möchtest du löschen?</p>
+      {failed && error && <p className="notice error" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button className="button secondary" disabled={busy} onClick={onCancel} type="button">Abbrechen</button>
+        <button className="button secondary" disabled={busy} onClick={() => void confirm("future")} type="button">
+          Nur zukünftige Termine löschen
+        </button>
+        <button className="button danger" disabled={busy} onClick={() => void confirm("all")} type="button">
+          Ganze Serie löschen
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 function CalendarPage({
   userId,
   timezone,
   onTimezoneChange,
   onImported,
   icsError,
+  deletionError,
   icsSources,
   trainingPlans,
   trainingSessions,
   trainingScheduleBusy,
   onStartTraining,
-  onSkipTraining,
-  onUndoTrainingPause,
+  onShiftTraining,
+  onUndoTrainingShift,
   events,
   groups,
   groupForm,
@@ -6667,13 +6735,14 @@ function CalendarPage({
   onTimezoneChange: (value: string) => void;
   onImported: () => Promise<void>;
   icsError: string;
+  deletionError: string | null;
   icsSources: CalendarEvent[];
   trainingPlans: TrainingPlan[];
   trainingSessions: TrainingSession[];
   trainingScheduleBusy: boolean;
   onStartTraining: (occurrence: CalendarOccurrence) => void;
-  onSkipTraining: (occurrence: CalendarOccurrence) => void;
-  onUndoTrainingPause: (eventId: number, shiftId: number) => void;
+  onShiftTraining: (occurrence: CalendarOccurrence, direction: TrainingShiftDirection) => void;
+  onUndoTrainingShift: (eventId: number, shiftId: number) => void;
   events: CalendarEvent[];
   groups: CalendarGroup[];
   groupForm: CalendarGroupForm;
@@ -6686,7 +6755,7 @@ function CalendarPage({
   onDateChange: (value: string) => void;
   onDeleteGroup: (id: number) => void;
   onDeleteOccurrence: (occurrence: CalendarOccurrence) => void;
-  onDeleteSeries: (event: CalendarEvent) => void;
+  onDeleteSeries: (event: CalendarEvent, scope: CalendarDeletionScope) => Promise<boolean>;
   onEdit: (event: CalendarEvent) => void;
   onEditGroup: (group: CalendarGroup) => void;
   onFormChange: (value: CalendarForm) => void;
@@ -6721,6 +6790,12 @@ function CalendarPage({
   );
   const [selectedOccurrenceKey, setSelectedOccurrenceKey] = useState<string | null>(null);
   const [calendarGroupsOpen, setCalendarGroupsOpen] = useState(false);
+  const [seriesToDelete, setSeriesToDelete] = useState<CalendarEvent | null>(null);
+
+  function requestCalendarDeletion(event: CalendarEvent) {
+    if (isCalendarSeries(event)) setSeriesToDelete(event);
+    else void onDeleteSeries(event, "all");
+  }
 
   useEffect(() => {
     if (editingEventId !== null) {
@@ -6851,7 +6926,6 @@ function CalendarPage({
     onDateChange(occurrence.date);
     if (createPanel === "event" && editingEventId === null) return;
     if (isCalendarSeries(occurrence.event)) {
-      if (occurrence.event.is_ics && !getSuppressingGroup(occurrence)) return;
       if (editingEventId !== null) onCancelEdit();
       setSelectedOccurrenceKey(occurrence.key);
       setCreatePanel("occurrence");
@@ -7375,7 +7449,7 @@ function CalendarPage({
             </div>
           </div>
         </div>
-        <CalendarIcsTransfer groups={groups} sources={icsSources} onDeleteSource={onDeleteSeries} userId={userId} timezone={timezone} onTimezoneChange={onTimezoneChange}
+        <CalendarIcsTransfer groups={groups} sources={icsSources} onDeleteSource={requestCalendarDeletion} userId={userId} timezone={timezone} onTimezoneChange={onTimezoneChange}
           start={`${getLocalDate(gridStart)}T00:00:00`} end={`${getLocalDate(addDays(gridDates[gridDates.length - 1], 1))}T00:00:00`}
           onImported={onImported} />
         {icsError && <div className="notice error" role="alert">{icsError}</div>}
@@ -7640,7 +7714,7 @@ function CalendarPage({
                     {occurrence.trainingPlanId && <>
                       <span className="training-plan-label"><Dumbbell size={14} />{occurrence.trainingPlanName ?? "Trainingsplan"}</span>
                       <TrainingOccurrenceActions occurrence={occurrence} sessions={trainingSessions}
-                        busy={trainingScheduleBusy} onStart={onStartTraining} onSkip={onSkipTraining} />
+                        busy={trainingScheduleBusy} onStart={onStartTraining} onShift={onShiftTraining} />
                     </>}
                   </div>
                   <div className="agenda-actions">
@@ -7675,9 +7749,9 @@ function CalendarPage({
                     )}
                     <button
                       className="icon-button danger"
-                      onClick={() => onDeleteSeries(occurrence.event)}
+                      onClick={() => requestCalendarDeletion(occurrence.event)}
                       title={
-                        isCalendarSeries(occurrence.event) ? "Ganze Serie loeschen" : "Eintrag loeschen"
+                        isCalendarSeries(occurrence.event) ? "Serie löschen" : "Eintrag löschen"
                       }
                       type="button"
                     >
@@ -7688,9 +7762,18 @@ function CalendarPage({
               ))
             )}
           </div>
-          <TrainingPauseHistory events={events} selectedDate={selectedDate} busy={trainingScheduleBusy} onUndo={onUndoTrainingPause} />
+          <TrainingScheduleHistory events={events} selectedDate={selectedDate} busy={trainingScheduleBusy} onUndo={onUndoTrainingShift} />
         </div>
       </section>
+
+      {seriesToDelete && (
+        <CalendarSeriesDeleteDialog
+          title={seriesToDelete.title}
+          error={deletionError}
+          onCancel={() => setSeriesToDelete(null)}
+          onConfirm={(scope) => onDeleteSeries(seriesToDelete, scope)}
+        />
+      )}
 
       {calendarGroupsOpen && (
         <button
@@ -7776,6 +7859,11 @@ function CalendarPage({
                   Serie bearbeiten
                 </button>
               )}
+              <button className="button danger" onClick={() => requestCalendarDeletion(selectedOccurrence.event)}
+                title="Serie löschen" type="button">
+                <Trash2 size={16} />
+                Serie löschen
+              </button>
             </div>
           </Panel>
         )}
@@ -7885,10 +7973,11 @@ function CalendarPage({
               <CalendarRecurrenceFields
                 form={form}
                 shifts={editingEvent?.shifts}
+                deletedFrom={editingEvent?.occurrences_deleted_from}
                 planNames={form.training_plan_ids.map((id) => trainingPlans.find((plan) => String(plan.id) === id)?.name)}
                 onChange={(change) => onFormChange({ ...form, ...change })}
               />
-              {editingEventId !== null && <TrainingPauseHistory events={events.filter((event) => event.id === editingEventId)} busy={trainingScheduleBusy} onUndo={onUndoTrainingPause} />}
+              {editingEventId !== null && <TrainingScheduleHistory events={events.filter((event) => event.id === editingEventId)} busy={trainingScheduleBusy} onUndo={onUndoTrainingShift} />}
               <label>
                 <span>Notizen</span>
                 <textarea

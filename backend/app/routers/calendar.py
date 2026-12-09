@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from pydantic import ValidationError
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from .. import crud, models, schemas
 from ..database import get_db
@@ -12,6 +12,7 @@ from ..services.calendar_schedule import (
     ensure_occurrence,
     ensure_training_event,
     local_time,
+    recurrence_starts,
 )
 
 
@@ -151,7 +152,7 @@ def update_event(
     validate_training_links(db, merged, plan_ids)
     schedule_changed = any(getattr(event, name) != getattr(merged, name) for name in SCHEDULE_FIELDS)
     if schedule_changed and (event.shifts or event.training_sessions):
-        raise HTTPException(409, "Diese Serie hat Pausentage oder protokollierte Trainings. Fuer einen neuen Rhythmus bitte eine neue Serie anlegen.")
+        raise HTTPException(409, "Diese Serie hat Verschiebungen oder protokollierte Trainings. Für einen neuen Rhythmus bitte eine neue Serie anlegen.")
     rotation_changed = plan_ids != current_plan_ids
     if rotation_changed:
         ensure_logged_plans_preserved(event, plan_ids)
@@ -179,6 +180,40 @@ def delete_event(event_id: int, db: Session = Depends(get_db)):
     for training_session in event.training_sessions:
         training_session.calendar_occurrence_start_at = None
     crud.delete(db, event)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{event_id}/truncate",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def truncate_event_series(
+    event_id: int,
+    truncate_in: schemas.CalendarEventTruncateRequest,
+    db: Session = Depends(get_db),
+):
+    event = get_event_or_404(db, event_id)
+    is_series = event.ics_is_series if event.is_ics else event.recurrence_frequency != "none"
+    if not is_series:
+        raise HTTPException(409, "Nur Terminserien können ab einem Zeitpunkt gekürzt werden.")
+
+    cutoff = truncate_in.cutoff
+    if event.is_ics:
+        if cutoff.utcoffset() is None:
+            raise HTTPException(422, "Für importierte Serien muss der Zeitpunkt eine Zeitzone enthalten.")
+        cutoff = cutoff.astimezone(timezone.utc)
+    cutoff = local_time(cutoff)
+
+    if event.training_plan_id is not None:
+        ensure_training_event(db, event)
+        ensure_no_completed_from(
+            db, event, cutoff,
+            detail="Bereits protokollierte Trainings dürfen nicht aus der Serie entfernt werden.",
+        )
+    existing_cutoff = event.occurrences_deleted_from
+    if existing_cutoff is None or cutoff < local_time(existing_cutoff):
+        event.occurrences_deleted_from = cutoff
+        db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -224,40 +259,81 @@ def skip_training_occurrence(
     skip_in: schemas.CalendarEventExclusionRequest,
     db: Session = Depends(get_db),
 ):
+    return shift_training_occurrence(event_id, skip_in.occurrence_start_at, "delay", db)
+
+
+@router.post("/{event_id}/advance", response_model=schemas.CalendarEventRead)
+def advance_training_occurrence(
+    event_id: int,
+    advance_in: schemas.CalendarEventExclusionRequest,
+    db: Session = Depends(get_db),
+):
+    return shift_training_occurrence(event_id, advance_in.occurrence_start_at, "advance", db)
+
+
+def shift_training_occurrence(
+    event_id: int,
+    occurrence_start_at: datetime,
+    direction: schemas.CalendarShiftDirection,
+    db: Session,
+) -> models.CalendarEvent:
     event = get_event_or_404(db, event_id)
-    ensure_training_event(db, event)
-    if event.recurrence_frequency != "cycle":
-        raise HTTPException(409, "Zusaetzliche Pausentage sind nur fuer Trainingsrhythmen verfuegbar.")
-    target = ensure_occurrence(event, skip_in.occurrence_start_at)
-    ensure_no_completed_from(db, event, target)
-    event.shifts.append(models.CalendarEventShift(occurrence_start_at=target, days=1))
-    # Move later exclusions first so adjacent dates cannot temporarily collide
-    # with the unique (event_id, occurrence_start_at) constraint.
-    for exclusion in sorted(event.exclusions, key=lambda item: local_time(item.occurrence_start_at), reverse=True):
-        if local_time(exclusion.occurrence_start_at) >= target:
-            exclusion.occurrence_start_at = local_time(exclusion.occurrence_start_at) + timedelta(days=1)
-            db.flush([exclusion])
-    db.add(event)
+    ensure_training_schedule_can_shift(db, event)
+    target = ensure_occurrence(event, occurrence_start_at)
+    shift = models.CalendarEventShift(occurrence_start_at=target, days=1, direction=direction)
+    destination = target + shift.day_delta
+    if direction == "advance" and (
+        destination in recurrence_starts(event, destination)
+        or any(local_time(item.occurrence_start_at) == destination for item in event.exclusions)
+    ):
+        raise HTTPException(409, "Am Vortag ist bereits ein Termin in diesem Trainingsrhythmus belegt.")
+    ensure_no_completed_from(db, event, min(target, destination))
+    move_training_exclusions(db, event, target, shift.day_delta)
+    event.shifts.append(shift)
     db.commit()
     db.refresh(event)
     return event
 
 
+def ensure_training_schedule_can_shift(db: Session, event: models.CalendarEvent) -> None:
+    ensure_training_event(db, event)
+    if event.recurrence_frequency != "cycle":
+        raise HTTPException(409, "Verschiebungen sind nur für Trainingsrhythmen verfügbar.")
+    if event.occurrences_deleted_from is not None:
+        raise HTTPException(409, "Ein beendeter Trainingsrhythmus kann nicht mehr verschoben werden.")
+
+
+def move_training_exclusions(
+    db: Session,
+    event: models.CalendarEvent,
+    from_at: datetime,
+    delta: timedelta,
+) -> None:
+    # Move in the direction of free slots to avoid a transient duplicate.
+    for exclusion in sorted(
+        event.exclusions,
+        key=lambda item: local_time(item.occurrence_start_at),
+        reverse=delta.days > 0,
+    ):
+        start = local_time(exclusion.occurrence_start_at)
+        if start >= from_at:
+            exclusion.occurrence_start_at = start + delta
+            db.flush([exclusion])
+
+
 @router.delete("/{event_id}/shifts/{shift_id}", response_model=schemas.CalendarEventRead)
 def undo_training_skip(event_id: int, shift_id: int, db: Session = Depends(get_db)):
     event = get_event_or_404(db, event_id)
-    ensure_training_event(db, event)
+    ensure_training_schedule_can_shift(db, event)
     shift = next((item for item in event.shifts if item.id == shift_id), None)
     if shift is None:
-        raise HTTPException(404, "Pausentag nicht gefunden.")
+        raise HTTPException(404, "Verschiebung nicht gefunden.")
     if shift.id != max(item.id for item in event.shifts):
-        raise HTTPException(409, "Bitte zuerst den zuletzt eingefuegten Pausentag zuruecknehmen.")
+        raise HTTPException(409, "Bitte zuerst die letzte Verschiebung rückgängig machen.")
     target = local_time(shift.occurrence_start_at)
-    ensure_no_completed_from(db, event, target)
-    for exclusion in sorted(event.exclusions, key=lambda item: local_time(item.occurrence_start_at)):
-        if local_time(exclusion.occurrence_start_at) >= target + timedelta(days=shift.days):
-            exclusion.occurrence_start_at = local_time(exclusion.occurrence_start_at) - timedelta(days=shift.days)
-            db.flush([exclusion])
+    destination = target + shift.day_delta
+    ensure_no_completed_from(db, event, min(target, destination))
+    move_training_exclusions(db, event, destination, -shift.day_delta)
     event.shifts.remove(shift)
     db.commit()
     db.refresh(event)

@@ -459,6 +459,7 @@ export type CalendarEvent = {
     | "cycle";
   recurrence_interval: number;
   recurrence_until?: string | null;
+  occurrences_deleted_from?: string | null;
   cycle_training_days?: number;
   cycle_rest_days?: number;
   training_plan_id?: number | null;
@@ -480,7 +481,7 @@ export type CalendarEvent = {
 
 export type CalendarEventCreate = Omit<
   CalendarEvent,
-  "id" | "created_at" | "updated_at" | "group" | "exclusions" | "training_plan" | "training_plans" | "shifts" | "ics_uid" | "is_ics" | "ics_is_series" | "ics_occurrence_start_utc"
+  "id" | "created_at" | "updated_at" | "group" | "exclusions" | "training_plan" | "training_plans" | "shifts" | "ics_uid" | "is_ics" | "ics_is_series" | "ics_occurrence_start_utc" | "occurrences_deleted_from"
 >;
 
 export type CalendarEventUpdate = Partial<CalendarEventCreate>;
@@ -496,6 +497,7 @@ export type CalendarEventShift = {
   event_id: number;
   occurrence_start_at: string;
   days: number;
+  direction?: "delay" | "advance";
 };
 
 export type CalendarGroup = {
@@ -1579,6 +1581,13 @@ export function deleteCalendarEvent(id: number) {
   });
 }
 
+export function truncateCalendarSeries(id: number, cutoff: string) {
+  return request<void>(`/calendar/events/${id}/truncate`, {
+    method: "POST",
+    body: { cutoff },
+  });
+}
+
 export function excludeCalendarOccurrence(id: number, occurrenceStartAt: string) {
   return request<CalendarEventExclusion>(`/calendar/events/${id}/exclusions`, {
     method: "POST",
@@ -1588,6 +1597,13 @@ export function excludeCalendarOccurrence(id: number, occurrenceStartAt: string)
 
 export function skipCalendarOccurrence(id: number, occurrenceStartAt: string) {
   return request<CalendarEvent>(`/calendar/events/${id}/skip`, {
+    method: "POST",
+    body: { occurrence_start_at: occurrenceStartAt },
+  });
+}
+
+export function advanceCalendarOccurrence(id: number, occurrenceStartAt: string) {
+  return request<CalendarEvent>(`/calendar/events/${id}/advance`, {
     method: "POST",
     body: { occurrence_start_at: occurrenceStartAt },
   });

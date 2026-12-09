@@ -98,6 +98,90 @@ async function submit() {
   await evaluate("document.querySelector('form.calendar-form button[type=submit]').click()");
 }
 
+async function assertSeriesDeletion(width) {
+  const title = "Serie zum Löschen";
+  const yesterday = await evaluate(`(() => {
+    const date = new Date();
+    date.setDate(date.getDate() - 1);
+    return date.toLocaleDateString('sv-SE');
+  })()`);
+  const response = await fetch(`${api}/calendar/events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title, user_id: 1, recurrence_frequency: "daily",
+      start_at: `${yesterday}T09:00:00`, end_at: `${yesterday}T10:00:00`,
+    }),
+  });
+  assert.equal(response.status, 201);
+  const { id } = await response.json();
+  const seriesUrl = `/calendar/events/${id}`;
+  const occurrence = `Array.from(document.querySelectorAll('.agenda-item strong'))
+    .some(element => element.textContent === ${JSON.stringify(title)})`;
+  const dialog = "document.querySelector('dialog.calendar-series-delete-dialog[open]')";
+
+  async function openDeletionDialog() {
+    if (width < 760) {
+      const card = `Array.from(document.querySelectorAll('.time-grid-entry.event'))
+        .find(item => item.querySelector('strong')?.textContent === ${JSON.stringify(title)})`;
+      await waitFor(`Boolean(${card})`);
+      await evaluate(`(${card}).click()`);
+    }
+    await clickOccurrenceAction("Serie löschen");
+    await waitFor(`Boolean(${dialog})`);
+  }
+
+  async function chooseDeletion(label) {
+    const button = `Array.from(${dialog}.querySelectorAll('button'))
+      .find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+    await evaluate(`(${button}).click()`);
+  }
+
+  await clickText("Aktualisieren");
+  await clickText("Tag");
+  await clickText("Heute");
+  await clickOccurrenceAction("Naechster Zeitraum");
+  await waitFor(occurrence);
+  await clickText("Heute");
+  await clickOccurrenceAction("Vorheriger Zeitraum");
+  await waitFor(occurrence);
+  await openDeletionDialog();
+  assert.ok(await evaluate(`${dialog}.textContent.includes(${JSON.stringify(title)})`));
+  const requestCount = requests.length;
+  await chooseDeletion("Abbrechen");
+  await waitFor(`!${dialog}`);
+  assert.equal(requests.length, requestCount);
+  assert.ok(await evaluate(occurrence));
+
+  await openDeletionDialog();
+  const before = await evaluate("Date.now()");
+  await chooseDeletion("Nur zukünftige Termine löschen");
+  await waitFor(`!${dialog}`);
+  const after = await evaluate("Date.now()");
+  assert.equal(requests.length, requestCount + 1);
+  const truncate = requests.at(-1);
+  assert.equal(truncate.method, "POST");
+  assert.ok(truncate.url.endsWith(`${seriesUrl}/truncate`));
+  const cutoff = await evaluate(`new Date(${JSON.stringify(truncate.body.cutoff)}).getTime()`);
+  assert.ok(cutoff >= before && cutoff <= after, "The cutoff is the current time, even when viewing yesterday");
+  assert.equal((await fetch(api + seriesUrl)).status, 200);
+  assert.ok(await evaluate(occurrence), "A past occurrence stays visible");
+  await clickText("Heute");
+  await clickOccurrenceAction("Naechster Zeitraum");
+  await waitFor(`!(${occurrence})`);
+
+  await clickText("Heute");
+  await clickOccurrenceAction("Vorheriger Zeitraum");
+  await waitFor(occurrence);
+  await openDeletionDialog();
+  await chooseDeletion("Ganze Serie löschen");
+  await waitFor(`!${dialog} && !(${occurrence})`);
+  assert.equal(requests.length, requestCount + 2);
+  assert.equal(requests.at(-1).method, "DELETE");
+  assert.ok(requests.at(-1).url.endsWith(seriesUrl));
+  assert.equal((await fetch(api + seriesUrl)).status, 404);
+}
+
 try {
   await send("Page.enable");
   await send("Runtime.enable");
@@ -394,6 +478,8 @@ try {
     await waitFor("!document.querySelector('form.calendar-form') && Boolean(document.querySelector('.time-grid-entry.event[title^=Vorschautest]'))");
     assert.equal(await evaluate("document.querySelector('.time-grid-entry.preview') === null"), true);
     console.log(`PASS ${width}px calendar layout: short titles fit their slots, concurrent events have separate cards and previews follow the draft`);
+    await assertSeriesDeletion(width);
+    console.log(`PASS ${width}px series deletion: cancel preserves the series, future-only keeps history, full deletion removes the series`);
     await send("Page.navigate", { url: "about:blank" });
   }
 } finally {

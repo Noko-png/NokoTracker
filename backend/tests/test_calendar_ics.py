@@ -1,7 +1,7 @@
 import asyncio
 import os
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -170,6 +170,36 @@ class CalendarIcsTest(unittest.TestCase):
         self.call("POST", f'/calendar/events/{rows[1]["id"]}/exclusions', {"occurrence_start_at": rows[1]["ics_occurrence_start_utc"]}, 201)
         self.assertEqual(len(self.occurrences()), 2)
         self.assertEqual([row["start_at"][:10] for row in self.occurrences(timezone="UTC")], ["2026-10-24", "2026-10-26"])
+
+    def test_imported_series_truncation_survives_timezone_changes_reimport_and_export(self):
+        content = ics(event("truncate@test", "DTSTART;TZID=Europe/Berlin:20261024T013000",
+                            "DURATION:P2D", "RRULE:FREQ=DAILY;COUNT=4"))
+        self.import_file(content)
+        first, second, *_ = self.occurrences()
+        self.assertEqual(second["ics_occurrence_start_utc"], "2026-10-24T23:30:00Z")
+        self.call("POST", f'/calendar/events/{second["id"]}/truncate', {
+            "cutoff": second["ics_occurrence_start_utc"],
+        }, status=204)
+        self.assertEqual([row["start_at"] for row in self.occurrences()], [first["start_at"]])
+        self.assertEqual([row["start_at"] for row in self.occurrences(timezone="UTC")], ["2026-10-23T23:30:00"])
+        ongoing, = self.occurrences(start="2026-10-25T06:00:00")
+        self.assertEqual((ongoing["start_at"], ongoing["end_at"]), (first["start_at"], first["end_at"]))
+
+        updated = self.import_file(content.replace("SUMMARY:Testtermin", "SUMMARY:Aktualisiert"))
+        self.assertEqual(updated["updated_count"], 1)
+        with Session(self.engine) as db:
+            exported = export_calendar(db, datetime(2026, 10, 25, 6), datetime(2026, 11, 1), "Europe/Berlin")
+        kept, = Calendar.from_ical(exported).walk("VEVENT")
+        self.assertEqual(str(kept["SUMMARY"]), "Aktualisiert")
+        self.assertEqual(kept.decoded("DTSTART"), datetime(2026, 10, 23, 23, 30, tzinfo=timezone.utc))
+        self.assertGreater(kept.decoded("DTEND"), datetime.fromisoformat(second["ics_occurrence_start_utc"]))
+
+    def test_truncated_ics_tail_does_not_count_toward_occurrence_limit(self):
+        self.import_file(ics(event("dense-cutoff@test", "DTSTART:20261024T100000Z", "RRULE:FREQ=MINUTELY;COUNT=2100")))
+        original, = self.call("GET", "/calendar/events")
+        self.call("POST", f'/calendar/events/{original["id"]}/truncate', {"cutoff": "2026-10-24T10:02:00Z"}, status=204)
+        rows = self.occurrences(start="2026-10-24T11:00:00")
+        self.assertEqual([row["start_at"] for row in rows], ["2026-10-24T12:00:00", "2026-10-24T12:01:00"])
 
     def test_imported_series_cannot_be_silently_replaced_by_native_edit(self):
         self.import_file(ics(event()))

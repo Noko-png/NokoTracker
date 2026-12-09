@@ -1,4 +1,4 @@
-"""Calendar recurrence in local wall-clock time, shared by skip and training links."""
+"""Calendar recurrence in local wall-clock time, shared by shifts and training links."""
 from calendar import monthrange
 from datetime import datetime, timedelta
 
@@ -17,6 +17,7 @@ def recurrence_starts(event: models.CalendarEvent, range_end: datetime):
     base = local_time(event.start_at)
     range_end = local_time(range_end)
     until = min(local_time(event.recurrence_until), range_end) if event.recurrence_until else range_end
+    deleted_from = local_time(event.occurrences_deleted_from) if event.occurrences_deleted_from else None
     frequency = event.recurrence_frequency
     interval = event.recurrence_interval
     shifts = sorted(event.shifts, key=lambda shift: shift.id)
@@ -29,7 +30,7 @@ def recurrence_starts(event: models.CalendarEvent, range_end: datetime):
                 start = base + timedelta(days=(index // training_days) * cycle_days + index % training_days)
                 for shift in shifts:
                     if start >= local_time(shift.occurrence_start_at):
-                        start += timedelta(days=shift.days)
+                        start += shift.day_delta
             elif frequency in {"daily", "weekly", "weekdays", "weekends"}:
                 days = index if frequency in {"weekdays", "weekends"} else index * interval * (7 if frequency == "weekly" else 1)
                 start = base + timedelta(days=days)
@@ -42,7 +43,7 @@ def recurrence_starts(event: models.CalendarEvent, range_end: datetime):
                 start = base
         except (OverflowError, ValueError):
             return
-        if start > until:
+        if start > until or (deleted_from is not None and start >= deleted_from):
             return
         matches = True
         if frequency in {"weekdays", "weekends"}:
@@ -98,9 +99,15 @@ def ensure_training_event(db: Session, event: models.CalendarEvent) -> models.Tr
     return plan
 
 
-def ensure_no_completed_from(db: Session, event: models.CalendarEvent, target: datetime):
+def ensure_no_completed_from(
+    db: Session,
+    event: models.CalendarEvent,
+    target: datetime,
+    *,
+    detail: str = "Bereits protokollierte Trainings duerfen nicht verschoben werden.",
+):
     if db.query(models.TrainingSession).filter(
         models.TrainingSession.calendar_event_id == event.id,
         models.TrainingSession.calendar_occurrence_start_at >= target,
     ).first():
-        raise HTTPException(409, "Bereits protokollierte Trainings duerfen nicht verschoben werden.")
+        raise HTTPException(409, detail)

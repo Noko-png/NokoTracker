@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  getCalendarOccurrences, getLocalDate, getRecurrenceStarts,
+  calendarShiftDays, canAdvanceTrainingOccurrence, getCalendarOccurrences, getLocalDate, getRecurrenceStarts,
   recurrenceDescription, recurrenceFormError, recurrenceFormRule, recurrencePayload,
 } from "../src/calendar.ts";
 
@@ -16,6 +16,7 @@ const cycle = (overrides = {}) => ({
 const dates = (rule, until = "2026-11-18") =>
   [...getRecurrenceStarts(rule, new Date(`${until}T23:59:59`))].map(getLocalDate);
 const shift = (id, date) => ({ id, event_id: 1, occurrence_start_at: `${date}T18:00:00`, days: 1 });
+const advance = (id, date) => ({ ...shift(id, date), direction: "advance" });
 
 test("training cycles repeat two training days followed by one rest day across weeks", () => {
   assert.deepEqual(dates(cycle()), [
@@ -50,10 +51,81 @@ test("an earlier skip after a later skip applies to the then-current schedule", 
   ]);
 });
 
+test("an advance followed by a pause moves one rest day and keeps the training rotation", () => {
+  const event = {
+    ...cycle(), id: 1, title: "Training", entry_type: "event", all_day: false,
+    training_plan_ids: [10, 20, 30],
+  };
+  const firstShift = advance(1, "2026-11-12");
+  const secondShift = shift(2, "2026-11-12");
+  const shifts = [secondShift, firstShift];
+  const from = new Date("2026-11-09T00:00:00");
+  const until = new Date("2026-11-15T23:59:59");
+  const planDates = (event) => getCalendarOccurrences([event], from, until)
+    .map((item) => [item.date, item.trainingPlanId]);
+
+  assert.equal(calendarShiftDays(firstShift), -1);
+  assert.equal(calendarShiftDays(secondShift), 1);
+  assert.deepEqual(planDates({ ...event, shifts }), [
+    ["2026-11-09", 10], ["2026-11-10", 20], ["2026-11-11", 30],
+    ["2026-11-13", 10], ["2026-11-15", 20],
+  ]);
+  assert.deepEqual(planDates({ ...event, shifts: shifts.filter((shift) => shift.id !== 2) }), [
+    ["2026-11-09", 10], ["2026-11-10", 20], ["2026-11-11", 30],
+    ["2026-11-12", 10], ["2026-11-14", 20], ["2026-11-15", 30],
+  ]);
+  assert.deepEqual(planDates({
+    ...event, shifts: [firstShift], exclusions: [{ occurrence_start_at: "2026-11-12T18:00:00" }],
+  }), [
+    ["2026-11-09", 10], ["2026-11-10", 20], ["2026-11-11", 30],
+    ["2026-11-14", 20], ["2026-11-15", 30],
+  ]);
+});
+
+test("an advance can bring the first slot into a view before the original start", () => {
+  const event = {
+    ...cycle({ shifts: [advance(1, "2026-11-09")] }),
+    id: 1, title: "Training", entry_type: "event", all_day: false, training_plan_ids: [10, 20],
+  };
+  const starts = getCalendarOccurrences([event], new Date("2026-11-08T00:00:00"), new Date("2026-11-08T23:59:59"));
+  assert.deepEqual(starts.map((item) => [item.date, item.trainingPlanId]), [["2026-11-08", 10]]);
+});
+
+test("deleting future training slots preserves shifted dates before the exclusive cutoff", () => {
+  const shifts = [advance(1, "2026-11-09")];
+  assert.deepEqual(dates(cycle({
+    shifts, occurrences_deleted_from: "2026-11-09T18:00:00",
+  })), ["2026-11-08"]);
+  assert.deepEqual(dates(cycle({
+    shifts, occurrences_deleted_from: "2026-11-09T18:01:00",
+  })), ["2026-11-08", "2026-11-09"]);
+});
+
+test("an advance requires a vacant prior day in the underlying training cycle", () => {
+  const event = { ...cycle(), exclusions: [{ occurrence_start_at: "2026-11-09T18:00:00" }] };
+  assert.equal(canAdvanceTrainingOccurrence({ ...event, exclusions: [] }, new Date("2026-11-09T18:00:00")), true);
+  assert.equal(canAdvanceTrainingOccurrence(event, new Date("2026-11-09T18:00:00")), false);
+  assert.equal(canAdvanceTrainingOccurrence(event, new Date("2026-11-10T18:00:00")), false);
+  assert.equal(canAdvanceTrainingOccurrence(event, new Date("2026-11-11T18:00:00")), false);
+  assert.equal(canAdvanceTrainingOccurrence(event, new Date("2026-11-12T18:00:00")), true);
+  assert.equal(canAdvanceTrainingOccurrence({
+    ...event, exclusions: [{ occurrence_start_at: "2026-11-11T18:00:00" }],
+  }, new Date("2026-11-12T18:00:00")), false);
+  assert.equal(canAdvanceTrainingOccurrence({
+    ...event, shifts: [advance(1, "2026-11-12")],
+  }, new Date("2026-11-11T18:00:00")), false);
+});
+
 test("series end remains inclusive after a pause shifts a training beyond it", () => {
   assert.deepEqual(dates(cycle({
     recurrence_until: "2026-11-10T23:59:59", shifts: [shift(1, "2026-11-10")],
   })), ["2026-11-09"]);
+});
+
+test("an advance can move another slot within the inclusive series end", () => {
+  assert.deepEqual(dates(cycle({
+    recurrence_until: "2026-11-14T23:59:59", shifts: [advance(1, "2026-11-12")],
+  })), ["2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-14"]);
 });
 
 test("calendar exclusions refer to shifted training dates", () => {
@@ -124,6 +196,17 @@ test("training and inserted pause days preserve local hours across daylight savi
   }
 });
 
+test("advancing across the daylight saving gap restores the normal local start time", () => {
+  const start = "2026-03-28T02:30:00";
+  const starts = [...getRecurrenceStarts(cycle({
+    start_at: start,
+    shifts: [{ ...advance(1, "2026-03-28"), occurrence_start_at: start }],
+  }), new Date("2026-03-31T23:59:59"))];
+  assert.deepEqual(starts.map((date) => [getLocalDate(date), date.getHours(), date.getMinutes()]), [
+    ["2026-03-27", 2, 30], ["2026-03-28", 2, 30], ["2026-03-30", 2, 30], ["2026-03-31", 2, 30],
+  ]);
+});
+
 test("older cycles remain visible well beyond 4000 days", () => {
   const event = {
     ...cycle({ start_at: "2010-01-01T18:00:00" }), id: 1,
@@ -149,8 +232,8 @@ test("cycle form normalizes the unrelated interval and previews the saved cadenc
   assert.equal(recurrenceDescription(value), "2 Tage Training, 1 Tag Pause – fortlaufend.");
 });
 
-test("edited cycle date previews include afternoon pauses on their exact dates", () => {
-  const shifts = [shift(1, "2026-11-10"), shift(2, "2026-11-11")];
+test("edited cycle date previews include afternoon shifts on their exact dates", () => {
+  const shifts = [shift(1, "2026-11-10"), advance(2, "2026-11-11")];
   assert.deepEqual(dates(recurrenceFormRule(form(), shifts)), dates(cycle({ shifts })));
   assert.equal(shifts[0].occurrence_start_at, "2026-11-10T18:00:00");
 });

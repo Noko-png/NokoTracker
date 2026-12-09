@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.64
+
+- Trainingsserien lassen sich im Trainingstab und im Kalender um einen Tag vorverlegen, wenn der Vortag in der Serie frei ist.
+- Vorverlegung und zusätzlicher Pausentag lassen sich kombinieren. Die Reihenfolge der Trainingspläne bleibt erhalten und die letzte Änderung lässt sich rückgängig machen.
+- Beim Löschen einer Kalender-Serie kann zwischen allen Terminen und nur zukünftigen Terminen gewählt werden.
+
 ## 3.1.63
 
 - Der Bearbeiten-Knopf eines Trainingsplans wählt denselben Plan samt Übungen auch unter „Übung zuordnen“ aus.

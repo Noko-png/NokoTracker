@@ -561,6 +561,38 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(len(plan.exercises), 1)
             self.assertEqual(session.sets[0].alternative_exercise_name, "Beinpresse")
 
+    def test_training_schedule_changes_survive_full_and_selected_restores(self):
+        source = self.source_with_training_calendar()
+        self.execute(source, """
+            INSERT INTO calendar_event_shifts (id,event_id,occurrence_start_at,days,direction)
+                VALUES (2,1,'2026-11-01 06:00:00.000000',1,'advance');
+            UPDATE calendar_events SET occurrences_deleted_from = '2026-11-02 06:00:00.000000' WHERE id = 1;
+        """)
+        current = source.read_bytes()
+        self.execute(source, """
+            CREATE TABLE legacy_calendar_event_shifts AS
+                SELECT id, event_id, occurrence_start_at, days
+                FROM calendar_event_shifts WHERE direction = 'delay';
+            DROP TABLE calendar_event_shifts;
+            ALTER TABLE legacy_calendar_event_shifts RENAME TO calendar_event_shifts;
+            ALTER TABLE calendar_events DROP COLUMN occurrences_deleted_from;
+        """)
+        self.matching_profile()
+        delay = (datetime(2026, 10, 29, 6), 1, "delay")
+        advance = (datetime(2026, 11, 1, 6), 1, "advance")
+        deletion_cutoff = datetime(2026, 11, 2, 6)
+        for mode, options in (("selected", {"groups": '["training","calendar"]'}), ("full", {})):
+            for content, shifts, cutoff in ((current, [delay, advance], deletion_cutoff), (source.read_bytes(), [delay], None)):
+                with self.subTest(mode=mode, cutoff=cutoff):
+                    self.upload(content, mode=mode, **options)
+                    with Session(self.engine) as db:
+                        event = db.query(models.CalendarEvent).filter_by(title="Serie").one()
+                        self.assertEqual(event.occurrences_deleted_from, cutoff)
+                        self.assertEqual(
+                            [(shift.occurrence_start_at, shift.days, shift.direction) for shift in event.shifts],
+                            shifts,
+                        )
+
     def test_legacy_training_catalog_is_created_in_full_and_selected_restores(self):
         source = self.source_with_data()
         self.execute(source, """

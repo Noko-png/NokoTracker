@@ -225,14 +225,22 @@ class CalendarEventExclusionRequest(BaseModel):
     occurrence_start_at: datetime
 
 
+class CalendarEventTruncateRequest(BaseModel):
+    cutoff: datetime
+
+
 class CalendarEventExclusionRead(ORMBase):
     id: int
     event_id: int
     occurrence_start_at: datetime
 
 
+CalendarShiftDirection = Literal["delay", "advance"]
+
+
 class CalendarEventShiftRead(CalendarEventExclusionRead):
     days: int
+    direction: CalendarShiftDirection
 
 
 class CalendarTrainingPlanSummary(ORMBase):
@@ -329,6 +337,7 @@ class CalendarEventRead(CalendarEventBase, ORMBase):
     id: int
     created_at: datetime
     updated_at: datetime
+    occurrences_deleted_from: Optional[datetime] = None
     user: Optional[UserSummary] = None
     group: Optional[CalendarGroupSummary] = None
     exclusions: list[CalendarEventExclusionRead] = Field(default_factory=list)

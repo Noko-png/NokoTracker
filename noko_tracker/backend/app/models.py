@@ -120,6 +120,7 @@ class CalendarEvent(TimestampMixin, Base):
     recurrence_frequency = Column(String(32), default="none", nullable=False, index=True)
     recurrence_interval = Column(Integer, default=1, nullable=False)
     recurrence_until = Column(DateTime(timezone=True), nullable=True, index=True)
+    occurrences_deleted_from = Column(DateTime(timezone=True), nullable=True)
     cycle_training_days = Column(Integer, default=2, server_default="2", nullable=False)
     cycle_rest_days = Column(Integer, default=1, server_default="1", nullable=False)
     training_plan_id = Column(Integer, ForeignKey("training_plans.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -229,9 +230,17 @@ class CalendarEventShift(Base):
     event_id = Column(Integer, ForeignKey("calendar_events.id", ondelete="CASCADE"), nullable=False, index=True)
     occurrence_start_at = Column(DateTime(timezone=True), nullable=False)
     days = Column(Integer, default=1, nullable=False)
+    direction = Column(String(7), default="delay", server_default="delay", nullable=False)
     event = relationship("CalendarEvent", back_populates="shifts")
 
-    __table_args__ = (CheckConstraint("days >= 1", name="ck_calendar_shift_days_positive"),)
+    __table_args__ = (
+        CheckConstraint("days >= 1", name="ck_calendar_shift_days_positive"),
+        CheckConstraint("direction IN ('delay','advance')", name="ck_calendar_shift_direction"),
+    )
+
+    @property
+    def day_delta(self) -> timedelta:
+        return timedelta(days=-self.days if self.direction == "advance" else self.days)
 
 
 class Food(TimestampMixin, Base):

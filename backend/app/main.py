@@ -127,6 +127,7 @@ def migrate_sqlite_calendar_schema() -> None:
             "ALTER TABLE calendar_events ADD COLUMN recurrence_interval INTEGER NOT NULL DEFAULT 1"
         ),
         "recurrence_until": "ALTER TABLE calendar_events ADD COLUMN recurrence_until DATETIME",
+        "occurrences_deleted_from": "ALTER TABLE calendar_events ADD COLUMN occurrences_deleted_from DATETIME",
         "group_id": "ALTER TABLE calendar_events ADD COLUMN group_id INTEGER",
         "ics_uid": "ALTER TABLE calendar_events ADD COLUMN ics_uid VARCHAR(1024)",
         "ics_source": "ALTER TABLE calendar_events ADD COLUMN ics_source TEXT",
@@ -140,6 +141,16 @@ def migrate_sqlite_calendar_schema() -> None:
         for column_name, statement in migrations.items():
             if column_name not in columns:
                 connection.execute(text(statement))
+
+    if "calendar_event_shifts" in table_names:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            shift_columns = {column["name"] for column in inspect(connection).get_columns("calendar_event_shifts")}
+            if "direction" not in shift_columns:
+                connection.exec_driver_sql(
+                    "ALTER TABLE calendar_event_shifts ADD COLUMN direction VARCHAR(7) NOT NULL DEFAULT 'delay' "
+                    "CONSTRAINT ck_calendar_shift_direction CHECK (direction IN ('delay', 'advance'))"
+                )
 
     if "training_sessions" in table_names:
         session_columns = {column["name"] for column in inspector.get_columns("training_sessions")}
@@ -964,7 +975,7 @@ ensure_default_user()
 app = FastAPI(
     title="Heim-ERP Backend",
     description="Backend API fuer ein privates Heim-ERP mit Kalender, Vorrat, Rezepten, Mahlzeiten und Einkaufsliste.",
-    version="3.1.63",
+    version="3.1.64",
     docs_url=None,
     redoc_url=None,
 )

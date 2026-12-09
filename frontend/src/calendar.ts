@@ -1,4 +1,4 @@
-import type { CalendarEvent, CalendarGroup } from "./api/client";
+import type { CalendarEvent, CalendarEventShift, CalendarGroup } from "./api/client";
 
 export type CalendarOccurrence = {
   key: string;
@@ -121,8 +121,12 @@ function groupedRecurrenceMatchesDate(
 }
 
 export type CalendarRecurrence = Pick<CalendarEvent,
-  "start_at" | "recurrence_frequency" | "recurrence_interval" | "recurrence_until"
+  "start_at" | "recurrence_frequency" | "recurrence_interval" | "recurrence_until" | "occurrences_deleted_from" | "is_ics"
 > & Pick<CalendarEvent, "cycle_training_days" | "cycle_rest_days" | "shifts">;
+
+export function calendarShiftDays(shift: CalendarEventShift): number {
+  return shift.direction === "advance" ? -shift.days : shift.days;
+}
 
 export function* getRecurrenceStarts(
   rule: CalendarRecurrence,
@@ -135,6 +139,7 @@ export function* getRecurrenceStarts(
   const trainingDays = rule.cycle_training_days ?? 2;
   const restDays = rule.cycle_rest_days ?? 1;
   const until = rule.recurrence_until ? new Date(rule.recurrence_until) : rangeEnd;
+  const deletedFrom = !rule.is_ics && rule.occurrences_deleted_from ? new Date(rule.occurrences_deleted_from) : null;
   if (!Number.isFinite(base.getTime()) || !Number.isFinite(until.getTime()) ||
       !Number.isInteger(interval) || interval < 1 || limit < 1) return;
   if (frequency === "cycle" &&
@@ -142,27 +147,53 @@ export function* getRecurrenceStarts(
        !Number.isInteger(restDays) || restDays < 1 || restDays > 31)) return;
   const shifts = frequency === "cycle"
     ? [...(rule.shifts ?? [])].sort((a, b) => a.id - b.id)
+        .filter((shift) => Number.isInteger(shift.days) && shift.days > 0)
+        .map((shift) => ({
+          start: new Date(shift.occurrence_start_at),
+          days: calendarShiftDays(shift),
+        }))
     : [];
   let emitted = 0;
   for (let index = 0; ; index += 1) {
     let start = frequency === "cycle"
       ? addDays(base, Math.floor(index / trainingDays) * (trainingDays + restDays) + index % trainingDays)
       : recurrenceDate(base, frequency, interval, index);
-    // Each pause was inserted at an actual occurrence in the then-current schedule.
-    // Replay them in insertion order, using calendar days to preserve local time.
+    // Replay shifts at their original anchors in the order they were applied.
     for (const shift of shifts) {
-      if (Number.isInteger(shift.days) && shift.days > 0 &&
-          start >= new Date(shift.occurrence_start_at)) {
+      if (start >= shift.start) {
         start = addDays(start, shift.days);
+        start.setHours(base.getHours(), base.getMinutes(), base.getSeconds(), base.getMilliseconds());
       }
     }
-    if (!Number.isFinite(start.getTime()) || start > rangeEnd || start > until) return;
+    if (!Number.isFinite(start.getTime()) || start > rangeEnd || start > until ||
+        (deletedFrom && start >= deletedFrom)) return;
     if (groupedRecurrenceMatchesDate(base, start, frequency, interval)) {
       yield start;
       if (++emitted >= limit) return;
     }
     if (frequency === "none") return;
   }
+}
+
+export function canAdvanceTrainingOccurrence(
+  event: CalendarRecurrence & Pick<CalendarEvent, "exclusions">,
+  start: Date,
+): boolean {
+  const timestamp = start.getTime();
+  const destination = addDays(start, -1).getTime();
+  if (event.recurrence_frequency !== "cycle" || !Number.isFinite(timestamp) ||
+      event.exclusions.some((item) => {
+        const excluded = new Date(item.occurrence_start_at).getTime();
+        return excluded === timestamp || excluded === destination;
+      })) return false;
+
+  const day = startOfDay(start);
+  const previousDay = addDays(day, -1);
+  for (const occurrence of getRecurrenceStarts(event, start)) {
+    if (occurrence >= previousDay && occurrence < day) return false;
+    if (occurrence.getTime() === timestamp) return true;
+  }
+  return false;
 }
 
 export type CalendarRecurrenceForm = {
@@ -192,8 +223,7 @@ export function recurrenceFormRule(
     recurrence_until: form.recurrence_until ? `${form.recurrence_until}T23:59:59` : null,
     cycle_training_days: Number(form.cycle_training_days ?? "2"),
     cycle_rest_days: Number(form.cycle_rest_days ?? "1"),
-    // Form previews show calendar dates at midnight, so pause anchors use the
-    // same time of day; otherwise an afternoon pause would miss its own date.
+    // Form previews and their shift anchors both use midnight.
     ...(shifts?.length ? { shifts: shifts.map((shift) => ({
       ...shift,
       occurrence_start_at: `${getLocalDate(new Date(shift.occurrence_start_at))}T00:00:00`,

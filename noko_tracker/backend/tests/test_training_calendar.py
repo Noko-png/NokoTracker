@@ -53,6 +53,10 @@ class TrainingCalendarTest(unittest.TestCase):
         return calendar.skip_training_occurrence(self.entry.id,
             schemas.CalendarEventExclusionRequest(occurrence_start_at=self.at(day)), self.db)
 
+    def advance(self, day):
+        return calendar.advance_training_occurrence(self.entry.id,
+            schemas.CalendarEventExclusionRequest(occurrence_start_at=self.at(day)), self.db)
+
     def log(self, day, **overrides):
         values = dict(plan_id=self.plan.id, user_id=self.user_id, trained_at=self.at(day),
             calendar_event_id=self.entry.id, calendar_occurrence_start_at=self.at(day),
@@ -84,6 +88,102 @@ class TrainingCalendarTest(unittest.TestCase):
         self.skip(11)
         self.assertEqual(self.days(), [9, 12, 14, 15, 17, 18, 20])
         self.assertEqual(schemas.CalendarEventRead.model_validate(self.entry).training_plan.id, self.plan.id)
+
+    def test_advance_then_pause_swaps_the_rest_day_and_keeps_plan_order(self):
+        second = self.create_plan("Oberkörper")
+        third = self.create_plan("Unterkörper")
+        self.set_rotation(self.plan, second, third)
+        original_log = self.log(9)
+
+        self.advance(12)
+        self.assertEqual(self.days(), [9, 10, 11, 12, 14, 15, 17, 18, 20])
+        self.skip(12)
+        self.assertEqual(self.days(), [9, 10, 11, 13, 15, 16, 18, 19])
+        shifts = schemas.CalendarEventRead.model_validate(self.entry).shifts
+        self.assertEqual([(row.direction, row.days) for row in shifts], [("advance", 1), ("delay", 1)])
+        self.assertEqual(original_log.calendar_occurrence_start_at, self.at(9))
+        with self.assertRaises(HTTPException):
+            calendar.undo_training_skip(self.entry.id, shifts[0].id, self.db)
+        calendar.undo_training_skip(self.entry.id, shifts[1].id, self.db)
+        self.assertEqual(self.days(), [9, 10, 11, 12, 14, 15, 17, 18, 20])
+        calendar.undo_training_skip(self.entry.id, shifts[0].id, self.db)
+        self.assertEqual(self.days(), [9, 10, 12, 13, 15, 16, 18, 19])
+
+        self.advance(12)
+        self.skip(12)
+        self.assertEqual(self.log_with_plan(11, third).plan_id, third.id)
+        self.assertEqual(self.log(13).plan_id, self.plan.id)
+
+    def test_advance_requires_a_free_slot_even_if_the_preceding_slot_is_excluded(self):
+        for day in (10, 11):
+            with self.assertRaises(HTTPException):
+                self.advance(day)
+        calendar.exclude_event_occurrence(self.entry.id,
+            schemas.CalendarEventExclusionRequest(occurrence_start_at=self.at(9)), self.db)
+        with self.assertRaises(HTTPException) as conflict:
+            self.advance(10)
+        self.assertEqual(conflict.exception.status_code, 409)
+
+        # A previous series edit can leave an exclusion on a now-empty day.
+        self.db.add(models.CalendarEventExclusion(event_id=self.entry.id, occurrence_start_at=self.at(11)))
+        self.db.commit()
+        with self.assertRaises(HTTPException) as stale_exclusion:
+            self.advance(12)
+        self.assertEqual(stale_exclusion.exception.status_code, 409)
+        self.assertEqual(self.entry.shifts, [])
+
+    def test_first_occurrence_can_advance_and_adjacent_exclusions_move_and_undo(self):
+        for day in (12, 13):
+            calendar.exclude_event_occurrence(self.entry.id,
+                schemas.CalendarEventExclusionRequest(occurrence_start_at=self.at(day)), self.db)
+        self.advance(9)
+        self.assertEqual(self.days(), [8, 9, 11, 12, 14, 15, 17, 18, 20])
+        self.assertEqual([item.occurrence_start_at for item in self.entry.exclusions], [self.at(11), self.at(12)])
+        calendar.undo_training_skip(self.entry.id, self.entry.shifts[-1].id, self.db)
+        self.assertEqual(self.days(), [9, 10, 12, 13, 15, 16, 18, 19])
+        self.assertEqual([item.occurrence_start_at for item in self.entry.exclusions], [self.at(12), self.at(13)])
+
+    def test_completed_trainings_block_advancing_and_undo_at_the_destination(self):
+        self.advance(12)
+        self.log(11)
+        with self.assertRaises(HTTPException) as blocked_undo:
+            calendar.undo_training_skip(self.entry.id, self.entry.shifts[-1].id, self.db)
+        self.assertEqual(blocked_undo.exception.status_code, 409)
+        self.log(14)
+        with self.assertRaises(HTTPException) as blocked_advance:
+            self.advance(14)
+        self.assertEqual(blocked_advance.exception.status_code, 409)
+        self.assertEqual(len(self.entry.shifts), 1)
+
+    def test_truncating_a_shifted_rhythm_preserves_logs_and_prevents_reopening(self):
+        self.advance(12)
+        logged = self.log(9)
+        with self.assertRaises(HTTPException) as protected:
+            calendar.truncate_event_series(self.entry.id,
+                schemas.CalendarEventTruncateRequest(cutoff=self.at(9)), self.db)
+        self.assertEqual(protected.exception.status_code, 409)
+        self.assertIsNone(self.entry.occurrences_deleted_from)
+
+        cutoff = schemas.CalendarEventTruncateRequest(cutoff=self.at(12))
+        self.db.info["principal"] = Principal(self.other_id, False)
+        with self.assertRaises(HTTPException) as foreign:
+            calendar.truncate_event_series(self.entry.id, cutoff, self.db)
+        self.assertEqual(foreign.exception.status_code, 404)
+        self.assertIsNone(self.entry.occurrences_deleted_from)
+        self.db.info.clear()
+        calendar.truncate_event_series(self.entry.id, cutoff, self.db)
+        self.assertEqual(self.days(), [9, 10, 11])
+        self.assertEqual(logged.calendar_event_id, self.entry.id)
+        self.assertEqual(logged.calendar_occurrence_start_at, self.at(9))
+        for operation in (
+            lambda: self.log(12),
+            lambda: self.skip(10),
+            lambda: self.advance(10),
+            lambda: calendar.undo_training_skip(self.entry.id, self.entry.shifts[-1].id, self.db),
+        ):
+            with self.assertRaises(HTTPException):
+                operation()
+        self.assertEqual(self.days(), [9, 10, 11])
 
     def test_skip_before_an_existing_future_pause_and_reverse_undo(self):
         self.skip(15)
@@ -371,6 +471,11 @@ with database.engine.begin() as connection:
         group_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)""")
     connection.exec_driver_sql("""INSERT INTO calendar_events
         (title,start_at,created_at,updated_at) VALUES ('Alt','2026-11-09 18:00:00',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""")
+    connection.exec_driver_sql("""CREATE TABLE calendar_event_shifts (
+        id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES calendar_events(id),
+        occurrence_start_at DATETIME NOT NULL, days INTEGER NOT NULL CHECK (days >= 1))""")
+    connection.exec_driver_sql("""INSERT INTO calendar_event_shifts
+        VALUES (1,1,'2026-11-10 18:00:00',1)""")
     connection.exec_driver_sql("""CREATE TABLE training_sessions (
         id INTEGER PRIMARY KEY, trained_at DATETIME NOT NULL, notes TEXT,
         user_id INTEGER, plan_id INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)""")
@@ -387,7 +492,9 @@ migrate_sqlite_training_schema()
 with database.SessionLocal() as db:
     entry = db.query(models.CalendarEvent).one()
     assert (entry.title, entry.cycle_training_days, entry.cycle_rest_days, entry.training_plan_id) == ('Alt',2,1,None)
-    assert schemas.CalendarEventRead.model_validate(entry).shifts == []
+    assert entry.occurrences_deleted_from is None
+    shift, = schemas.CalendarEventRead.model_validate(entry).shifts
+    assert (shift.id, shift.days, shift.direction) == (1,1,'delay')
     set_row = db.query(models.TrainingSessionSet).one()
     assert (set_row.weight_kg, set_row.reps, set_row.alternative_exercise_name) == (40,9,None)
 inspector = inspect(database.engine)

@@ -17,9 +17,10 @@ const formatDate = (date: Date) => date.toLocaleDateString("de-DE", {
   weekday: "short", day: "2-digit", month: "2-digit", year: "numeric",
 });
 
-export function CalendarRecurrenceFields({ form, shifts, planNames = [], onChange }: {
-  form: CalendarRecurrenceForm;
+export function CalendarRecurrenceFields({ form, shifts, deletedFrom, planNames = [], onChange }: {
+  form: CalendarRecurrenceForm & { all_day: boolean; start_time: string };
   shifts?: CalendarEvent["shifts"];
+  deletedFrom?: string | null;
   planNames?: Array<string | undefined>;
   onChange: (change: Partial<CalendarRecurrenceForm>) => void;
 }) {
@@ -31,8 +32,11 @@ export function CalendarRecurrenceFields({ form, shifts, planNames = [], onChang
   const validDate = Number.isFinite(start.getTime());
   const grouped = frequency === "weekdays" || frequency === "weekends";
   const unit = recurrenceUnit(frequency);
+  const cutoff = deletedFrom ? new Date(deletedFrom) : null;
+  const startTime = form.all_day ? "00:00" : form.start_time || "00:00";
   const preview = repeating && !error
     ? [...getRecurrenceStarts(recurrenceFormRule(form, shifts), new Date(9999, 11, 31), 6)]
+        .filter((date) => !cutoff || new Date(`${getLocalDate(date)}T${startTime}:00`) < cutoff)
     : [];
 
   return (
