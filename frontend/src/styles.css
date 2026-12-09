@@ -1171,6 +1171,7 @@ button {
 
 .training-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   --training-accent: #22c55e;
   --training-warm: #f59e0b;
@@ -1261,6 +1262,7 @@ button {
 .training-hero-copy span:last-child {
   color: var(--muted);
   font-weight: 800;
+  overflow-wrap: anywhere;
 }
 
 .training-hero-icon {
@@ -1342,6 +1344,7 @@ button {
 
 .training-column {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
 }
@@ -1863,6 +1866,7 @@ button {
 
 .training-set-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 10px;
   background: color-mix(in srgb, var(--surface-soft) 78%, #020617);
@@ -1922,6 +1926,7 @@ button {
 
 .training-set-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 8px;
   border-radius: 8px;
@@ -7471,6 +7476,7 @@ body:has(.nutrition-add-sheet) {
     z-index: 35;
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 12px;
     min-height: var(--mobile-app-bar-height);
     padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;
@@ -7745,10 +7751,17 @@ body:has(.nutrition-add-sheet) {
   .weight-workspace,
   .weight-form,
   .todo-workspace,
-  .todo-form,
-  .training-layout,
-  .training-session-form {
+  .todo-form {
     grid-template-columns: 1fr;
+  }
+
+  .training-layout,
+  .training-set-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .training-page .panel {
+    padding-inline: 12px;
   }
 
   .todo-hero,
@@ -7771,14 +7784,34 @@ body:has(.nutrition-add-sheet) {
     align-items: stretch;
   }
 
+  .training-set-head {
+    flex-wrap: wrap;
+  }
+
+  .training-set-title {
+    display: grid;
+    flex: 1 1 8rem;
+    gap: 2px;
+  }
+
+  .training-set-title strong,
+  .training-set-title span {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
   .training-set-row {
     gap: 6px;
     padding: 7px;
   }
 
   .training-set-main-row {
-    grid-template-columns: minmax(42px, 0.72fr) minmax(66px, 1fr) minmax(62px, 0.92fr) 34px 34px;
+    grid-template-columns: max-content repeat(2, minmax(0, 1fr)) repeat(2, 34px);
     gap: 5px;
+  }
+
+  .training-set-main-row:has(.training-set-previous) {
+    padding-bottom: calc(0.65rem + 4px);
   }
 
   .training-set-main-row > span {
@@ -7792,10 +7825,9 @@ body:has(.nutrition-add-sheet) {
   }
 
   .training-set-previous {
-    right: 6px;
-    bottom: 9px;
-    max-width: 42px;
-    font-size: 0.58rem;
+    inset: calc(100% + 4px) 0 auto;
+    max-width: 100%;
+    font-size: 0.65rem;
   }
 
   .training-set-main-row input {
@@ -7803,8 +7835,8 @@ body:has(.nutrition-add-sheet) {
     padding: 6px 7px;
   }
 
-  .training-set-field.has-previous input {
-    padding-right: 48px;
+  .training-set-main-row .training-set-field.has-previous input {
+    padding-right: 7px;
   }
 
   .training-set-main-row .icon-button {
@@ -7820,6 +7852,15 @@ body:has(.nutrition-add-sheet) {
   .training-set-note input {
     min-height: 34px;
     padding: 6px 8px;
+  }
+
+  .training-history-grid {
+    grid-auto-columns: 100%;
+    scroll-snap-type: x proximity;
+  }
+
+  .training-history-session {
+    scroll-snap-align: start;
   }
 
   .training-history-head,

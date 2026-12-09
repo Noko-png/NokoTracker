@@ -616,7 +616,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.61";
+const appVersion = "3.1.62";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -4295,6 +4295,10 @@ export default function App() {
       data-theme={appliedTheme}
     >
       <header className="mobile-app-bar">
+        <div className="mobile-app-title">
+          <strong>NokoTracker</strong>
+          <span>{pageTitle}</span>
+        </div>
         <button
           aria-controls="primary-navigation"
           aria-expanded={mobileMenuOpen}
@@ -4305,10 +4309,6 @@ export default function App() {
         >
           {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
         </button>
-        <div className="mobile-app-title">
-          <strong>NokoTracker</strong>
-          <span>{pageTitle}</span>
-        </div>
       </header>
 
       <button

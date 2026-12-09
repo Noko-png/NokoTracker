@@ -94,6 +94,34 @@ async function fill(scope, label, value, index = 0) {
     input.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
 }
+async function assertMobileHorizontalFit(scope, selectors, scrollContainer = null) {
+  const clipped = await evaluate(`(() => {
+    const root = document.querySelector(${JSON.stringify(scope)});
+    const viewportWidth = document.documentElement.clientWidth;
+    if (!root) return ['missing container'];
+    const bounds = root.getBoundingClientRect();
+    const problems = [];
+    const scrollRegion = ${JSON.stringify(scrollContainer)};
+    const viewport = scrollRegion
+      ? document.querySelector(scrollRegion).getBoundingClientRect()
+      : { left: 0, right: viewportWidth };
+    if (document.documentElement.scrollWidth > viewportWidth + 1) problems.push('page overflow');
+    if (bounds.left < viewport.left - 1 || bounds.right > viewport.right + 1) problems.push('container outside viewport');
+    for (const selector of ${JSON.stringify(selectors)}) {
+      const elements = [...root.querySelectorAll(selector)];
+      if (!elements.length) problems.push('missing ' + selector);
+      for (const element of elements) {
+        const rect = element.getBoundingClientRect();
+        if (!rect.width || rect.left < bounds.left - 1 || rect.right > bounds.right + 1) {
+          problems.push(selector + ': ' + rect.left + ' to ' + rect.right + ' outside ' + bounds.left + ' to ' + bounds.right);
+        }
+      }
+    }
+    return problems;
+  })()`);
+  assert.deepEqual(clipped, [], `${scope} must fit inside the mobile viewport`);
+}
+
 async function screenshot(name, selector) {
   if (!process.env.TRAINING_TEST_SCREENSHOTS) return;
   await send("Runtime.evaluate", {
@@ -271,8 +299,8 @@ try {
       exercises: [{ name: "Kniebeuge", position: 0 }],
     });
     const planB = await request("/training/plans", "POST", {
-      name: "Oberkörper", user_id: 1,
-      exercises: [{ name: "Bankdrücken", position: 0, default_set_count: 4 }],
+      name: "Oberkörper B – Brust, Rücken und Schultern", user_id: 1,
+      exercises: [{ name: "Bankdrücken an der geführten Multipresse", position: 0, default_set_count: 4 }],
     });
     const alternative = "Kurzhanteldrücken";
     const alternativeDefinition = await request("/training/exercise-definitions", "POST", {
@@ -283,6 +311,21 @@ try {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: width < 760 });
     await send("Page.navigate", { url: frontend });
     await waitFor("document.body?.innerText.includes('Kalendertest')", 120000);
+    if (width < 760) {
+      const toggle = ".mobile-app-bar .mobile-menu-button";
+      await assertMobileHorizontalFit(".mobile-app-bar", [".mobile-app-title", ".mobile-menu-button"]);
+      assert.equal(await evaluate(`(() => {
+        const title = document.querySelector('.mobile-app-title');
+        const menu = document.querySelector(${JSON.stringify(toggle)}).getBoundingClientRect();
+        return title.querySelector('strong').textContent === 'NokoTracker'
+          && title.getBoundingClientRect().right <= menu.left
+          && menu.right >= document.documentElement.clientWidth - 24;
+      })()`), true, "The NokoTracker title is left of the menu button at the right edge");
+      await click(toggle);
+      await waitFor("document.querySelector('.mobile-app-bar button').getAttribute('aria-expanded') === 'true' && Boolean(document.querySelector('.sidebar.open'))");
+      await click(toggle);
+      await waitFor("document.querySelector('.mobile-app-bar button').getAttribute('aria-expanded') === 'false' && !document.querySelector('.sidebar.open')");
+    }
     await clickText(".nav-list", "Kalender");
     await clickText(".calendar-create-menu", "Erstellen");
     await clickText(".calendar-create-options", "Trainingsserie");
@@ -361,6 +404,25 @@ try {
     assert.equal(await evaluate(`${field(sessionForm, "Datum")}.value`), dateAfter(2));
     assert.equal(await evaluate("document.querySelector('.training-set-title strong').textContent"), plannedExercise.name);
     assert.equal(await evaluate(`document.querySelectorAll('${exerciseGroup} .training-set-row').length`), 4);
+    if (width < 760) {
+      const setControls = [
+        ".training-set-title strong",
+        'button[title="Übung tauschen"]',
+        ".training-set-main-row input",
+        ".training-note-toggle",
+        'button[title="Satz entfernen"]',
+      ];
+      await assertMobileHorizontalFit(".training-session-panel", setControls);
+      const firstNote = `${exerciseGroup} .training-note-toggle`;
+      await click(firstNote);
+      await waitFor("Boolean(document.querySelector('.training-set-note input'))");
+      await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 1000, deviceScaleFactor: 1, mobile: true });
+      await waitFor("window.innerWidth === 320");
+      await assertMobileHorizontalFit(".training-session-panel", [...setControls, ".training-set-note input"]);
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: true });
+      await waitFor(`window.innerWidth === ${width}`);
+      await click(firstNote);
+    }
     await click(`${exerciseGroup} button[title="Übung tauschen"]`);
     await waitFor(`(${alternativeField})?.tagName === "SELECT"`);
     const offeredAlternatives = await evaluate(`Array.from((${alternativeField}).options).filter(option => option.value).map(option => Number(option.value))`);
@@ -469,6 +531,8 @@ try {
     await clickText(".topbar-actions", "Aktualisieren");
     const history = ".training-history-panel";
     const cards = history + " .training-history-session";
+    const railSelector = history + " .training-history-grid";
+    const cardControls = [".training-history-session-header", 'button[title="Einheit löschen"]', ".training-session-set-list li"];
     const cardDates = "Array.from(document.querySelectorAll('" + cards + " time'), time => time.dateTime)";
     const sheet = history + " .training-spreadsheet";
     const sheetScroll = history + " .training-spreadsheet-scroll";
@@ -480,6 +544,16 @@ try {
     await waitFor(cardDates + ".length === 5");
     assert.deepEqual(await evaluate(cardDates), [2, -3, -7, -14, -21].map(dateAfter));
     assert.equal(await evaluate("document.querySelector('" + history + " input[type=checkbox]') === null"), true);
+    if (width < 760) {
+      const rail = `document.querySelector(${JSON.stringify(railSelector)})`;
+      await assertMobileHorizontalFit(".training-history-panel", [".training-history-filters", ".training-history-grid"]);
+      await assertMobileHorizontalFit(cards + ":first-child", cardControls, railSelector);
+      assert.ok(await evaluate(`${rail}.scrollWidth > ${rail}.clientWidth`), "More history cards scroll inside their own region");
+      await evaluate(`${rail}.scrollLeft = ${rail}.children[1].getBoundingClientRect().left - ${rail}.getBoundingClientRect().left`);
+      await waitFor(`${rail}.scrollLeft > 0`);
+      await assertMobileHorizontalFit(cards + ":nth-child(2)", cardControls, railSelector);
+      await evaluate(`${rail}.scrollLeft = 0`);
+    }
 
     await fill(history, "Anzahl der Einheiten", "3");
     await waitFor(cardDates + ".length === 3");
@@ -487,6 +561,7 @@ try {
     await fill(history, "Trainingsplan", String(planB.id));
     await waitFor(cardDates + ".length === 1");
     assert.deepEqual(await evaluate(cardDates), [dateAfter(2)]);
+    if (width < 760) await assertMobileHorizontalFit(cards + ":first-child", cardControls, railSelector);
     await clickText(history, "Tabellenansicht");
     await waitFor(sheetDates + ".length === 1");
     assert.deepEqual(await evaluate(sheetDates), [dateAfter(2)]);

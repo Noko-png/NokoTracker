@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.62
+
+- Die mobile NokoTracker-Leiste zeigt den Menüknopf rechts.
+- Trainingsfelder und Aktionen passen auf schmale Bildschirme. In der Trainingsauswertung ist jede Karte beim Wischen vollständig sichtbar.
+
 ## 3.1.61
 
 - Die Lebensmittelübersicht in den Stammdaten zeigt je Lebensmittel die Hauptumrechnung.
