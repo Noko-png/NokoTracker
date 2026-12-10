@@ -346,7 +346,8 @@ def duplicate_recipe(recipe_id: int, db: Session = Depends(get_db)):
     author_id = principal.user_id if principal and principal.user_id is not None else source.created_by_user_id
     duplicate = models.Recipe(
         name=name, emoji=source.emoji, description=source.description,
-        instructions=source.instructions, tags=list(source.tags), image_path=source.image_path,
+        instructions=source.instructions, tags=list(source.tags),
+        spices=list(source.spices or []), image_path=source.image_path,
         servings=source.servings, prep_time_minutes=source.prep_time_minutes,
         cook_time_minutes=source.cook_time_minutes, created_by_user_id=author_id,
         is_archived=False,

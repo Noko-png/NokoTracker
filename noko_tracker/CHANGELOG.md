@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.66
+
+- Rezepte unterstützen Gewürze als Freitext ohne Bestandsbuchung. Die Gewürze erscheinen beim Zubereiten und bleiben beim Duplizieren und beim Rezept-Export erhalten.
+- Die Gerichteübersicht kombiniert Regler für Zubereitungsdauer und Garzeit, einen Kalorienbereich pro Portion und mehrere Tags.
+
 ## 3.1.65
 
 - Jedes Gericht hat eine sichtbare Aktion zum Duplizieren. Die Kopie öffnet sich direkt zum Bearbeiten.

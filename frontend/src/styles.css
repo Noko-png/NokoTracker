@@ -3557,7 +3557,6 @@ th {
 
 .recipe-filter-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 14px;
 }
@@ -3568,10 +3567,87 @@ th {
   min-width: 0;
 }
 
-.recipe-filter-row span {
+.recipe-filter-row label > span,
+.recipe-calorie-filter > legend {
   color: var(--muted);
   font-size: 0.82rem;
   font-weight: 800;
+}
+
+.recipe-filter-ranges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+
+.recipe-filter-slider-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 6px;
+}
+
+.recipe-filter-slider-heading > strong {
+  color: var(--text-strong);
+}
+
+.recipe-filter-slider input[type="range"] {
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--primary);
+}
+
+.recipe-calorie-filter {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.recipe-calorie-filter > legend {
+  margin-bottom: 4px;
+  padding: 0;
+}
+
+.recipe-calorie-ranges {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.recipe-filter-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+}
+
+.recipe-tag-options {
+  display: flex;
+  flex: 1 1 14rem;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recipe-tag-options .button {
+  min-height: 32px;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}
+
+.recipe-tag-options .button[aria-pressed="true"] {
+  border-color: var(--primary);
+  color: var(--text-strong);
+  background: var(--surface-soft);
+}
+
+.recipe-filter-reset {
+  padding-inline: 8px;
 }
 
 .recipe-card {
@@ -3767,6 +3843,16 @@ th {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.prepare-spices h4 {
+  margin: 0;
+}
+
+.prepare-spice-list {
+  margin: 6px 0 0;
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
 }
 
 .prepare-stock-actions {
@@ -4153,6 +4239,18 @@ th {
   align-items: center;
   justify-content: space-between;
   gap: 18px;
+}
+
+.recipe-builder-spices .recipe-builder-section-head {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.recipe-builder-spice-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
 }
 
 .recipe-builder-round-button {
@@ -8003,7 +8101,6 @@ body:has(.nutrition-add-sheet) {
   .receipt-import-form,
   .receipt-import-summary,
   .food-master-filter-row,
-  .recipe-filter-row,
   .recipe-ingredient-form,
   .recipe-builder-add-ingredient,
   .recipe-builder-nutrition-grid,

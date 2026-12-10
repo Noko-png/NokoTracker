@@ -217,6 +217,7 @@ def migrate_sqlite_recipe_schema() -> None:
         "emoji": "ALTER TABLE recipes ADD COLUMN emoji VARCHAR(32) NOT NULL DEFAULT '🍲'",
         "is_archived": "ALTER TABLE recipes ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT 0",
         "tags": "ALTER TABLE recipes ADD COLUMN tags JSON NOT NULL DEFAULT '[]'",
+        "spices": "ALTER TABLE recipes ADD COLUMN spices JSON NOT NULL DEFAULT '[]'",
         "image_path": "ALTER TABLE recipes ADD COLUMN image_path TEXT",
         "prepared_food_id": "ALTER TABLE recipes ADD COLUMN prepared_food_id INTEGER",
     }
@@ -980,7 +981,7 @@ ensure_default_user()
 app = FastAPI(
     title="Heim-ERP Backend",
     description="Backend API fuer ein privates Heim-ERP mit Kalender, Vorrat, Rezepten, Mahlzeiten und Einkaufsliste.",
-    version="3.1.65",
+    version="3.1.66",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,

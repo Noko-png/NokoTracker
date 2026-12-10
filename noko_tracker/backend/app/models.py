@@ -470,6 +470,7 @@ class Recipe(TimestampMixin, Base):
     description = Column(Text, nullable=True)
     instructions = Column(Text, nullable=True)
     tags = Column(JSON, default=list, nullable=False)
+    spices = Column(JSON, default=list, server_default="[]", nullable=False)
     image_path = Column(Text, nullable=True)
     servings = Column(Float, default=1.0, nullable=False)
     prep_time_minutes = Column(Integer, nullable=True)

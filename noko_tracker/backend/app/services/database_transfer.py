@@ -30,6 +30,7 @@ LEGACY_COLUMN_DEFAULTS = {
     "calendar_events": {"occurrences_deleted_from": None},
     "calendar_event_shifts": {"direction": "delay"},
     "product_groups": {"priority": 0},
+    "recipes": {"spices": "[]"},
     "shopping_list_items": {"priority": 0},
 }
 

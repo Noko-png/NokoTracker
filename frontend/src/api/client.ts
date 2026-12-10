@@ -308,6 +308,7 @@ export type Recipe = {
   description?: string | null;
   instructions?: string | null;
   tags: string[];
+  spices?: string[];
   image_path?: string | null;
   servings: number;
   prep_time_minutes?: number | null;
@@ -326,6 +327,7 @@ export type RecipeCreate = {
   description?: string | null;
   instructions?: string | null;
   tags?: string[];
+  spices?: string[];
   image_path?: string | null;
   servings: number;
   prep_time_minutes?: number | null;

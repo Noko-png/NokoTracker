@@ -202,6 +202,10 @@ class BackupTest(unittest.TestCase):
     def test_recipe_export_contains_only_recipe_dependencies_and_can_be_added(self):
         source = self.source_with_data()
         self.execute(source, "UPDATE recipes SET created_by_user_id=1, prepared_food_id=1")
+        spices = ["1 TL Paprikapulver", "Salz nach Geschmack"]
+        with Session(self.create_database(source)) as db:
+            db.get(models.Recipe, 1).spices = spices
+            db.commit()
         with patch.object(backups, "sqlite_database_path", return_value=source):
             response = recipe_transfers.export_recipe(1)
         try:
@@ -226,6 +230,8 @@ class BackupTest(unittest.TestCase):
                 recipes = db.query(models.Recipe).order_by(models.Recipe.id).all()
                 self.assertEqual(len(recipes), 2)
                 self.assertEqual(recipes[0].instructions, "Original")
+                self.assertEqual(recipes[0].spices, [])
+                self.assertEqual(recipes[1].spices, spices)
                 self.assertFalse(recipes[1].is_archived)
                 self.assertFalse(recipes[1].ingredients[0].food.is_archived)
                 self.assertIsNone(recipes[1].created_by_user_id)
@@ -420,6 +426,40 @@ class BackupTest(unittest.TestCase):
                     unit = db.query(models.ProductUnit).one()
                     self.assertEqual((unit.default_conversion_quantity, unit.default_conversion_unit), (None, None))
                     self.assertEqual(db.query(models.Food).one().serving_size, 250)
+
+    def test_recipe_spices_survive_full_selected_and_legacy_imports(self):
+        source = self.root / "recipe-spices.db"
+        spices = ["1 TL Paprikapulver", "Salz nach Geschmack"]
+        with Session(self.create_database(source)) as db:
+            db.add(models.Recipe(name="Gemüsepfanne", spices=spices))
+            db.commit()
+        current = source.read_bytes()
+        self.execute(source, "ALTER TABLE recipes DROP COLUMN spices;")
+        legacy = source.read_bytes()
+
+        for options in ({}, {"mode": "selected", "groups": '["recipes"]'},
+                        {"mode": "recipes", "recipe_ids": "[1]"}):
+            for content, expected in ((current, spices), (legacy, [])):
+                with self.subTest(options=options, expected=expected):
+                    self.upload(content, **options)
+                    with Session(self.engine) as db:
+                        recipe = db.query(models.Recipe).order_by(models.Recipe.id.desc()).first()
+                        self.assertEqual(recipe.name, "Gemüsepfanne")
+                        self.assertEqual(recipe.spices, expected)
+
+    def test_invalid_recipe_spices_are_rejected_before_restore(self):
+        source = self.root / "invalid-spices.db"
+        with Session(self.create_database(source)) as db:
+            db.add(models.Recipe(name="Gemüsepfanne"))
+            db.commit()
+        self.execute(source, "UPDATE recipes SET spices = 'null';")
+        before = self.target.read_bytes()
+        for operation in (self.preview, self.upload):
+            with self.assertRaises(HTTPException) as caught:
+                operation(source.read_bytes())
+            self.assertEqual(caught.exception.status_code, 422)
+            self.assertIn("ungültige Gewürzangaben", caught.exception.detail)
+        self.assertEqual(self.target.read_bytes(), before)
 
     def test_missing_priorities_default_to_zero_in_full_and_selected_restores(self):
         source = self.root / "priorities.db"

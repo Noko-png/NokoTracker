@@ -864,12 +864,28 @@ def normalize_recipe_tags(value):
     return tags[:20]
 
 
+def normalize_recipe_spices(value):
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [entry for entry in value if not isinstance(entry, str) or entry.strip()]
+    return value
+
+
+RecipeSpices = Annotated[
+    list[Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]],
+    Field(max_length=100),
+    BeforeValidator(normalize_recipe_spices),
+]
+
+
 class RecipeBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     emoji: str = Field(DEFAULT_RECIPE_EMOJI, min_length=1, max_length=32)
     description: Optional[str] = None
     instructions: Optional[str] = None
     tags: list[str] = Field(default_factory=list)
+    spices: RecipeSpices = Field(default_factory=list)
     image_path: Optional[str] = None
     servings: float = Field(1.0, gt=0)
     prep_time_minutes: Optional[int] = Field(None, ge=0)
@@ -903,6 +919,7 @@ class RecipeUpdate(BaseModel):
     description: Optional[str] = None
     instructions: Optional[str] = None
     tags: Optional[list[str]] = None
+    spices: RecipeSpices = Field(default_factory=list)
     image_path: LocalRecipeImage | None = None
     servings: Optional[float] = Field(None, gt=0)
     prep_time_minutes: Optional[int] = Field(None, ge=0)

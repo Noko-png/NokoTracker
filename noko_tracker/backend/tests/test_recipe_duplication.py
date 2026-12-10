@@ -26,6 +26,7 @@ class RecipeDuplicationTest(unittest.TestCase):
         self.source = recipes.create_recipe(schemas.RecipeCreate(
             name="Original", emoji="🥘", description="Beschreibung", instructions="Schritt 1\n\nSchritt 2",
             tags=["Mahlzeit", "Veg"], image_path="data:image/png;base64,dGVzdA==", servings=2.5,
+            spices=["  1 TL Paprikapulver", "", "  ", "Salz nach Geschmack  "],
             prep_time_minutes=15, cook_time_minutes=25, created_by_user_id=1,
             ingredients=[schemas.RecipeIngredientCreateForRecipe(
                 food_id=self.food.id, quantity=125.25, unit="g", notes="Fein schneiden",
@@ -38,7 +39,7 @@ class RecipeDuplicationTest(unittest.TestCase):
         self.assertNotEqual(copy.id, self.source.id)
         self.assertEqual(copy.name, "Original (Kopie)")
         self.assertFalse(copy.is_archived)
-        for field in ["emoji", "description", "instructions", "tags", "image_path", "servings", "prep_time_minutes", "cook_time_minutes"]:
+        for field in ["emoji", "description", "instructions", "tags", "spices", "image_path", "servings", "prep_time_minutes", "cook_time_minutes"]:
             self.assertEqual(getattr(copy, field), getattr(self.source, field), field)
         source_ingredient, copied_ingredient = self.source.ingredients[0], copy.ingredients[0]
         self.assertNotEqual(source_ingredient.id, copied_ingredient.id)
@@ -49,15 +50,36 @@ class RecipeDuplicationTest(unittest.TestCase):
 
         recipes.update_recipe(copy.id, schemas.RecipeUpdate(
             name="Original v2", servings=4, instructions="Andere Zubereitung", tags=["v2"],
+            spices=["  Kurkuma  "],
             ingredients=[schemas.RecipeIngredientCreateForRecipe(food_id=self.food.id, quantity=77.125, unit="g")],
         ), self.db)
         self.db.expire_all()
         self.assertEqual(schemas.RecipeRead.model_validate(self.source).model_dump(), original)
         self.assertEqual(copy.ingredients[0].quantity, 77.125)
+        self.assertEqual(copy.spices, ["Kurkuma"])
         self.assertEqual(copy.prepared_food.name, "Original v2")
         self.assertEqual(self.source.prepared_food.name, "Original")
         self.assertEqual(self.db.query(models.MealLog).count(), 0)
         self.assertEqual(self.db.query(models.InventoryItem).count(), 0)
+
+    def test_free_text_spices_can_be_saved_updated_and_cleared_without_inventory(self):
+        self.assertEqual(self.source.spices, ["1 TL Paprikapulver", "Salz nach Geschmack"])
+        recipe = recipes.update_recipe(self.source.id, schemas.RecipeUpdate(description="Vorschlag"), self.db)
+        self.assertEqual(
+            recipes.read_recipe(recipe.id, self.db).spices,
+            ["1 TL Paprikapulver", "Salz nach Geschmack"],
+        )
+        cleared = recipes.update_recipe(recipe.id, schemas.RecipeUpdate(spices=[]), self.db)
+        self.assertEqual(schemas.RecipeRead.model_validate(cleared).spices, [])
+        self.assertEqual(self.db.query(models.Food).count(), 2)  # ingredient and prepared product only
+        self.assertEqual(self.db.query(models.RecipeIngredient).count(), 1)
+        self.assertEqual(self.db.query(models.InventoryItem).count(), 0)
+        self.assertEqual(schemas.RecipeCreate(name="Ohne Gewürze").spices, [])
+
+    def test_spice_input_rejects_non_text_and_excessive_entries(self):
+        for spices in ("Salz", [25], ["A" * 201], ["Salz"] * 101):
+            with self.subTest(spices=spices), self.assertRaises(ValidationError):
+                schemas.RecipeCreate(name="Gewürze", spices=spices)
 
     def test_repeated_copies_and_orphaned_prepared_food_use_distinct_names(self):
         self.db.add(models.Food(name="Original (Kopie)", brand="Zubereitet"))

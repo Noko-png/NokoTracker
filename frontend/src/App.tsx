@@ -17,6 +17,7 @@ import {
   unitQuantityToGrams,
 } from "./productUnitDefaults";
 import { RecipeImage, RecipeImageField } from "./RecipeImage";
+import { RecipeFilters, type RecipeFilterValues } from "./RecipeFilters";
 import { RecipeImportDialog } from "./RecipeImportDialog";
 import { recipeImageUpdate } from "./recipeImagePath";
 import { watchSearchViewport } from "./searchViewport";
@@ -397,6 +398,7 @@ type RecipeForm = {
   name: string;
   prep_time_minutes: string;
   servings: string;
+  spices: string[];
   tags: string;
 };
 
@@ -618,7 +620,8 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.65";
+const appVersion = "3.1.66";
+const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -733,6 +736,7 @@ const initialRecipeForm: RecipeForm = {
   name: "",
   prep_time_minutes: "",
   servings: "1",
+  spices: [],
   tags: "",
 };
 
@@ -1814,6 +1818,7 @@ function createRecipeFormFromRecipe(recipe: Recipe): RecipeForm {
     name: recipe.name,
     prep_time_minutes: toFormValue(recipe.prep_time_minutes),
     servings: formatFractionalQuantity(recipe.servings),
+    spices: recipe.spices ?? [],
     tags: formatRecipeTags(recipe.tags),
   };
 }
@@ -1828,6 +1833,7 @@ function createRecipePayload(form: RecipeForm) {
     name: form.name,
     prep_time_minutes: optionalInteger(form.prep_time_minutes),
     servings: toQuantityNumber(form.servings, 1),
+    spices: form.spices.map((spice) => spice.trim()).filter(Boolean),
     tags: parseRecipeTags(form.tags),
   };
 }
@@ -11589,6 +11595,18 @@ function recipeDurationMinutes(recipe: Recipe) {
   return prep == null && cook == null ? null : (prep ?? 0) + (cook ?? 0);
 }
 
+const initialRecipeFilters: RecipeFilterValues = {
+  tags: [],
+  totalMinutes: null,
+  cookMinutes: null,
+  minCalories: 0,
+  maxCalories: null,
+};
+
+function matchesRecipeTime(minutes: number | null | undefined, limit: number | null) {
+  return limit === null || (minutes != null && minutes <= limit);
+}
+
 function RecipesPage({
   editingRecipeId,
   editorOpen,
@@ -11720,8 +11738,7 @@ function RecipesPage({
   const [prepareMessages, setPrepareMessages] = useState<Record<number, string>>(
     {},
   );
-  const [recipeTagFilter, setRecipeTagFilter] = useState("all");
-  const [recipeTimeLimit, setRecipeTimeLimit] = useState("");
+  const [recipeFilters, setRecipeFilters] = useState(initialRecipeFilters);
   const [recipeSort, setRecipeSort] = useState<RecipeSort>("name");
   const recipeCaloriesById = useMemo(() => {
     return new Map(
@@ -11733,30 +11750,35 @@ function RecipesPage({
     );
   }, [productUnits, recipes]);
   const recipeTags = useMemo(() => {
-    const tags = new Set<string>();
-    recipes.forEach((recipe) => {
-      recipe.tags?.forEach((tag) => {
-        if (tag.trim()) {
-          tags.add(tag.trim());
-        }
-      });
-    });
-    return [...tags].sort((a, b) => a.localeCompare(b, "de"));
+    const tags = new Map<string, string>();
+    for (const recipe of recipes) {
+      for (const tag of recipe.tags ?? []) {
+        const label = tag.trim();
+        const key = label.toLowerCase();
+        if (label && !tags.has(key)) tags.set(key, label);
+      }
+    }
+    return [...tags.values()].sort((a, b) => a.localeCompare(b, "de"));
   }, [recipes]);
+  const recipeFilterBounds = useMemo(() => {
+    const bounds = { totalMinutes: 0, cookMinutes: 0, calories: 0 };
+    for (const recipe of recipes) {
+      bounds.totalMinutes = Math.max(bounds.totalMinutes, recipeDurationMinutes(recipe) ?? 0);
+      bounds.cookMinutes = Math.max(bounds.cookMinutes, recipe.cook_time_minutes ?? 0);
+      bounds.calories = Math.max(bounds.calories, Math.round(recipeCaloriesById.get(recipe.id) ?? 0));
+    }
+    return bounds;
+  }, [recipeCaloriesById, recipes]);
   const visibleRecipes = useMemo(() => {
-    const timeLimit = recipeTimeLimit === "" ? null : Number(recipeTimeLimit);
+    const { totalMinutes, cookMinutes, minCalories, maxCalories, tags } = recipeFilters;
+    const tagKeys = tags.map((tag) => tag.toLowerCase());
     return recipes
-      .filter((recipe) =>
-        recipeTagFilter === "all"
-          ? true
-          : recipe.tags?.some(
-              (tag) => tag.toLowerCase() === recipeTagFilter.toLowerCase(),
-            ),
-      )
       .filter((recipe) => {
-        if (timeLimit === null) return true;
-        const duration = recipeDurationMinutes(recipe);
-        return duration !== null && duration <= timeLimit;
+        const calories = Math.round(recipeCaloriesById.get(recipe.id) ?? 0);
+        return matchesRecipeTime(recipeDurationMinutes(recipe), totalMinutes)
+          && matchesRecipeTime(recipe.cook_time_minutes, cookMinutes)
+          && calories >= minCalories && (maxCalories === null || calories <= maxCalories)
+          && tagKeys.every((key) => recipe.tags?.some((tag) => tag.trim().toLowerCase() === key));
       })
       .sort((first, second) => {
         if (recipeSort === "calories" || recipeSort === "calories-desc") {
@@ -11781,12 +11803,13 @@ function RecipesPage({
         }
         return first.name.localeCompare(second.name, "de");
       });
-  }, [recipeCaloriesById, recipeSort, recipeTagFilter, recipeTimeLimit, recipes]);
+  }, [recipeCaloriesById, recipeFilters, recipeSort, recipes]);
   const preparingRecipe =
     preparingRecipeId === null
       ? null
       : recipes.find((recipe) => recipe.id === preparingRecipeId) ?? null;
   const preparingSteps = splitRecipeSteps(preparingRecipe?.instructions);
+  const preparingSpices = preparingRecipe?.spices ?? [];
   const preparingShoppingSyncResult =
     preparingRecipe === null ? null : shoppingSyncResults[preparingRecipe.id] ?? null;
   const preparingShoppingSyncing =
@@ -11804,13 +11827,14 @@ function RecipesPage({
   }, [editingRecipeId, editorOpen]);
 
   useEffect(() => {
-    if (
-      recipeTagFilter !== "all" &&
-      !recipeTags.some((tag) => tag.toLowerCase() === recipeTagFilter.toLowerCase())
-    ) {
-      setRecipeTagFilter("all");
-    }
-  }, [recipeTagFilter, recipeTags]);
+    setRecipeFilters((current) => {
+      const selectedKeys = new Set(current.tags.map((tag) => tag.toLowerCase()));
+      const tags = recipeTags.filter((tag) => selectedKeys.has(tag.toLowerCase()));
+      return tags.length === current.tags.length && tags.every((tag, index) => tag === current.tags[index])
+        ? current
+        : { ...current, tags };
+    });
+  }, [recipeTags]);
 
   async function syncPreparingRecipeShoppingList(recipeId: number) {
     setShoppingSyncingRecipeId(recipeId);
@@ -12294,6 +12318,54 @@ function RecipesPage({
               )}
             </section>
 
+            <section className="recipe-builder-section recipe-builder-spices">
+              <div className="recipe-builder-section-head">
+                <div>
+                  <h3>Gewürze</h3>
+                  <p>Ohne Bestandsführung</p>
+                </div>
+                <button
+                  className="button secondary"
+                  disabled={form.spices.length >= maxRecipeSpices}
+                  onClick={() => onFormChange((current) => ({ ...current, spices: [...current.spices, ""] }))}
+                  title="Gewürz hinzufügen"
+                  type="button"
+                >
+                  <Plus size={16} />
+                  Gewürz hinzufügen
+                </button>
+              </div>
+              {form.spices.map((spice, index) => (
+                <div className="recipe-builder-spice-row" key={index}>
+                  <input
+                    aria-label={`Gewürz ${index + 1}`}
+                    autoFocus={spice === ""}
+                    maxLength={200}
+                    onChange={(event) => {
+                      const text = event.target.value;
+                      onFormChange((current) => ({
+                        ...current,
+                        spices: current.spices.map((entry, position) => position === index ? text : entry),
+                      }));
+                    }}
+                    placeholder="z. B. 1 TL Paprikapulver"
+                    value={spice}
+                  />
+                  <button
+                    className="icon-button danger"
+                    onClick={() => onFormChange((current) => ({
+                      ...current,
+                      spices: current.spices.filter((_, position) => position !== index),
+                    }))}
+                    title="Gewürz entfernen"
+                    type="button"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              ))}
+            </section>
+
             <section className="recipe-builder-section">
               <h3>Nährwerte</h3>
               <div className="recipe-builder-nutrition-grid">
@@ -12462,48 +12534,25 @@ function RecipesPage({
           </button>
         </div>
         {transferMessage && <p className="database-import-hint" role="status">{transferMessage}</p>}
-        <div className="recipe-filter-row">
-          <label>
-            <span>Tag</span>
-            <select
-              onChange={(event) => setRecipeTagFilter(event.target.value)}
-              value={recipeTagFilter}
-            >
-              <option value="all">Alle Tags</option>
-              {recipeTags.map((tag) => (
-                <option key={tag} value={tag}>
-                  {tag}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>Max. Zubereitungszeit (Min.)</span>
-            <input
-              min={0}
-              onChange={(event) => setRecipeTimeLimit(event.target.value)}
-              placeholder="Beliebig"
-              step={1}
-              type="number"
-              value={recipeTimeLimit}
-            />
-          </label>
-          <label>
-            <span>Sortierung</span>
-            <select
-              onChange={(event) =>
-                setRecipeSort(event.target.value as RecipeSort)
-              }
-              value={recipeSort}
-            >
-              <option value="name">Name</option>
-              <option value="tag">Tag</option>
-              <option value="servings">Portionen</option>
-              <option value="calories">Kalorien aufsteigend</option>
-              <option value="calories-desc">Kalorien absteigend</option>
-            </select>
-          </label>
-        </div>
+        <RecipeFilters
+          bounds={recipeFilterBounds}
+          onChange={setRecipeFilters}
+          onReset={() => setRecipeFilters(initialRecipeFilters)}
+          sortControl={(
+            <label>
+              <span>Sortierung</span>
+              <select onChange={(event) => setRecipeSort(event.target.value as RecipeSort)} value={recipeSort}>
+                <option value="name">Name</option>
+                <option value="tag">Tag</option>
+                <option value="servings">Portionen</option>
+                <option value="calories">Kalorien aufsteigend</option>
+                <option value="calories-desc">Kalorien absteigend</option>
+              </select>
+            </label>
+          )}
+          tags={recipeTags}
+          value={recipeFilters}
+        />
         <div className="recipe-grid">
           {recipes.length === 0 ? (
             <EmptyState label="Keine Gerichte vorhanden" />
@@ -12671,6 +12720,14 @@ function RecipesPage({
                       </strong>
                     </div>
                   ))}
+                </div>
+              )}
+              {preparingSpices.length > 0 && (
+                <div className="prepare-spices">
+                  <h4>Gewürze</h4>
+                  <ul className="prepare-spice-list">
+                    {preparingSpices.map((spice, index) => <li key={index}>{spice}</li>)}
+                  </ul>
                 </div>
               )}
               <div className="prepare-stock-actions">

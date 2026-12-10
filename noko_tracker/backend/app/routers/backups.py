@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import TypeAdapter
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import create_engine
@@ -43,6 +44,7 @@ TRAINING_ALTERNATIVE_REFERENCE = "alternative_exercise_definition_id"
 TRAINING_CATALOG_TABLE = "training_exercise_definitions"
 TRAINING_CATALOG_COLUMNS = {"exercise_definition_id", "archived", "default_set_count"}
 MAX_SQLITE_VALUE_BYTES = 12 * 1024 * 1024
+RECIPE_SPICES_ADAPTER = TypeAdapter(schemas.RecipeSpices)
 
 TRAINING_TABLES = {
     TRAINING_CATALOG_TABLE,
@@ -214,6 +216,15 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                         f"Die Datenbank ist nicht kompatibel. Fehlende Spalten in {table.name}: "
                         + ", ".join(missing_columns)
                     )
+                if table.name == "recipes" and "spices" in columns:
+                    for spices, in connection.execute("SELECT spices FROM recipes"):
+                        try:
+                            entries = json.loads(spices)
+                            if not isinstance(entries, list):
+                                raise ValueError("Gewürze müssen als Liste gespeichert sein.")
+                            RECIPE_SPICES_ADAPTER.validate_python(entries)
+                        except (TypeError, ValueError) as exc:
+                            raise ValueError("Die Sicherung enthält ungültige Gewürzangaben.") from exc
                 if table.name == "training_session_sets" and TRAINING_ALTERNATIVE_COLUMN in columns:
                     validate_training_alternatives(connection)
                 if table.name == "training_exercises" and "default_set_count" in columns and connection.execute("""

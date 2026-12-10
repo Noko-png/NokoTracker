@@ -405,6 +405,17 @@ async function assertFoodPortionConversion(kilogram) {
   await waitFor(`!${displayedConversion}`);
 }
 
+const recipeSpiceFields = "Array.from(document.querySelectorAll('.recipe-builder-spice-row input'), input => input.value)";
+const recipeSpiceInput = (index) => `document.querySelector('.recipe-builder-spices input[aria-label="Gewürz ${index}"]')`;
+
+async function addRecipeSpice(value) {
+  const index = await evaluate(`${recipeSpiceFields}.length + 1`);
+  await click('.recipe-builder-spices [title="Gewürz hinzufügen"]');
+  const input = recipeSpiceInput(index);
+  await waitFor(`Boolean(${input})`);
+  await setInputValue(input, value);
+}
+
 async function assertRecipeDuplicationAndTimeFilter(foodId) {
   const source = await request("/recipes", "POST", {
     name: "Gemüsepfanne mit Zeitangabe",
@@ -413,14 +424,23 @@ async function assertRecipeDuplicationAndTimeFilter(foodId) {
     servings: 2,
     prep_time_minutes: 10,
     cook_time_minutes: 18,
-    tags: ["Pfannengerichte"],
+    tags: ["Pfannengerichte", "Schnell"],
+    spices: ["1 TL Paprikapulver", "Salz nach Geschmack"],
     ingredients: [{ food_id: foodId, quantity: 150, unit: "g", notes: "Fein schneiden" }],
   });
   const slower = await request("/recipes", "POST", {
     name: "Ofengericht mit Zeitangabe", servings: 3, prep_time_minutes: 30, cook_time_minutes: 30,
+    tags: ["Pfannengerichte"],
+    ingredients: [{ food_id: foodId, quantity: 450, unit: "g" }],
   });
-  const unknown = await request("/recipes", "POST", { name: "Suppe ohne Zeitangabe", servings: 2 });
-  const names = [source.name, slower.name, unknown.name];
+  const unknown = await request("/recipes", "POST", {
+    name: "Suppe ohne Zeitangabe", servings: 2, tags: ["Schnell"],
+  });
+  const zero = await request("/recipes", "POST", {
+    name: "Kaltes Gericht mit Zeitangabe", servings: 2, prep_time_minutes: 0, cook_time_minutes: 0,
+    tags: ["Pfannengerichte", "Schnell"],
+  });
+  const names = [source.name, slower.name, unknown.name, zero.name];
   const cards = "Array.from(document.querySelectorAll('.recipe-card .recipe-title-with-emoji > span:last-child'), title => title.textContent.trim())";
   const fixtures = `${cards}.filter(name => ${JSON.stringify(names)}.includes(name)).sort()`;
 
@@ -430,15 +450,55 @@ async function assertRecipeDuplicationAndTimeFilter(foodId) {
     await clickButton(".recipe-builder-footer", "Abbrechen");
   }
   await clickButton(".topbar-actions", "Aktualisieren");
-  await waitFor(`${fixtures}.length === 3`);
+  await waitFor(`${fixtures}.length === ${names.length}`);
 
-  const filter = ".recipe-filter-row";
-  const label = "Max. Zubereitungszeit (Min.)";
-  assert.equal(await readField(filter, label), "");
-  for (const [limit, expected] of [["27", []], ["28", [source.name]], ["60", names.slice(0, 2).sort()], ["", names.toSorted()]]) {
-    await fill(filter, label, limit);
-    await waitFor(`JSON.stringify(${fixtures}) === ${JSON.stringify(JSON.stringify(expected))}`);
+  const durationLabel = "Max. Zubereitungsdauer";
+  const cookingLabel = "Max. Garzeit";
+  const caloriesMinLabel = "Minimale Kalorien pro Portion";
+  const caloriesMaxLabel = "Maximale Kalorien pro Portion";
+  const slider = (label) => `document.querySelector(${JSON.stringify(`input[type="range"][aria-label="${label}"]`)})`;
+  const setLimit = (label, value) => setInputValue(slider(label), String(value));
+  const expectRecipes = (expected) => waitFor(`JSON.stringify(${fixtures}) === ${JSON.stringify(JSON.stringify(expected.toSorted()))}`);
+  const resetFilters = () => clickButton(".recipes-page", "Filter zurücksetzen");
+  const toggleTag = (tag) => clickButton(".recipe-tag-options", tag);
+
+  for (const [label, firstLimit, secondLimit, thirdLimit] of [[durationLabel, 27, 28, 60], [cookingLabel, 17, 18, 30]]) {
+    const unlimited = await evaluate(`${slider(label)}.max`);
+    assert.equal(await evaluate(`${slider(label)}.value`), unlimited);
+    await setLimit(label, firstLimit);
+    await expectRecipes([zero.name]);
+    await setLimit(label, secondLimit);
+    await expectRecipes([source.name, zero.name]);
+    await setLimit(label, thirdLimit);
+    await expectRecipes([source.name, slower.name, zero.name]);
+    await setLimit(label, unlimited);
+    await expectRecipes(names);
   }
+
+  await setLimit(caloriesMaxLabel, 0);
+  await expectRecipes([unknown.name, zero.name]);
+  // The portion has 90.45 kcal and appears as 90 in the card.
+  await setLimit(caloriesMaxLabel, 90);
+  await expectRecipes([source.name, unknown.name, zero.name]);
+  await setLimit(caloriesMinLabel, 90);
+  await expectRecipes([source.name]);
+  await resetFilters();
+  await expectRecipes(names);
+
+  await toggleTag("Pfannengerichte");
+  await expectRecipes([source.name, slower.name, zero.name]);
+  await toggleTag("Schnell");
+  await expectRecipes([source.name, zero.name]);
+  assert.equal(await evaluate("document.querySelectorAll('.recipe-tag-options button[aria-pressed=true]').length"), 2);
+  await setLimit(durationLabel, 28);
+  await setLimit(cookingLabel, 18);
+  await expectRecipes([source.name, zero.name]);
+  await setLimit(caloriesMinLabel, 90);
+  await setLimit(caloriesMaxLabel, 90);
+  await expectRecipes([source.name]);
+  await resetFilters();
+  await expectRecipes(names);
+  assert.equal(await evaluate("document.querySelectorAll('.recipe-tag-options button[aria-pressed=true]').length"), 0);
 
   const card = name => `Array.from(document.querySelectorAll('.recipe-card'))
     .find(card => card.querySelector('.recipe-title-with-emoji > span:last-child')?.textContent.trim() === ${JSON.stringify(name)})`;
@@ -451,10 +511,11 @@ async function assertRecipeDuplicationAndTimeFilter(foodId) {
   const recipeName = "document.querySelector('.recipe-builder-page input[aria-label=Rezeptname]')";
   const copyName = `${source.name} (Kopie)`;
   await waitFor(`${recipeName}?.value === ${JSON.stringify(copyName)}`);
+  assert.deepEqual(await evaluate(recipeSpiceFields), source.spices);
   const copy = (await request("/recipes")).find(recipe => recipe.name === copyName);
   assert.ok(copy, "Duplizieren speichert ein eigenes Gericht");
   assert.notEqual(copy.id, source.id);
-  for (const key of ["description", "instructions", "servings", "prep_time_minutes", "cook_time_minutes", "tags"]) {
+  for (const key of ["description", "instructions", "servings", "prep_time_minutes", "cook_time_minutes", "tags", "spices"]) {
     assert.deepEqual(copy[key], source[key], key);
   }
   const [originalIngredient] = source.ingredients;
@@ -467,10 +528,15 @@ async function assertRecipeDuplicationAndTimeFilter(foodId) {
 
   const renamed = "Gemüsepfanne als eigene Kopie";
   await setInputValue(recipeName, renamed);
+  await setInputValue(recipeSpiceInput(1), "1 Prise Kreuzkümmel");
   await clickButton(".recipe-builder-footer", "Rezept speichern");
   await waitFor(`!(${recipeName}) && ${cards}.includes(${JSON.stringify(renamed)})`);
-  assert.equal((await request(`/recipes/${source.id}`)).name, source.name);
-  assert.equal((await request(`/recipes/${copy.id}`)).name, renamed);
+  const unchangedSource = await request(`/recipes/${source.id}`);
+  assert.equal(unchangedSource.name, source.name);
+  assert.deepEqual(unchangedSource.spices, source.spices);
+  const editedCopy = await request(`/recipes/${copy.id}`);
+  assert.equal(editedCopy.name, renamed);
+  assert.deepEqual(editedCopy.spices, ["1 Prise Kreuzkümmel", source.spices[1]]);
 }
 
 try {
@@ -979,6 +1045,10 @@ try {
     assert.deepEqual(await evaluate(ingredientUnits), ['Dose', 'g', 'Portion']);
     await click(`${ingredientForm} button[type=submit]`);
 
+    const originalSpices = ['1 TL Paprikapulver', 'Salz nach Geschmack'];
+    await addRecipeSpice(`  ${originalSpices[0]}  `);
+    await addRecipeSpice(originalSpices[1]);
+
     const macroCards = "Array.from(document.querySelectorAll('.recipe-builder-nutrition-card > span'), el => el.textContent.trim())";
     const servingInput = "document.querySelector('input[aria-label=Portionsanzahl]')";
     await waitFor(`${macroCards}[0] === '160 kcal pro Portion'`);
@@ -992,11 +1062,18 @@ try {
     const recipe = (await request('/recipes')).find(row => row.name === 'Tomaten als Testgericht');
     assert.equal(recipe.servings, 2);
     assert.equal(recipe.ingredients[0].unit, 'Dose');
+    assert.deepEqual(recipe.spices, originalSpices);
 
     await clickButton('.recipe-card', 'Nährwerte');
     await waitFor("document.querySelector('.recipe-card .nutrition-mini') !== null");
     await click('[title="Gericht bearbeiten"]');
     await waitFor(`${macroCards}[0] === '80 kcal pro Portion'`);
+    assert.deepEqual(await evaluate(recipeSpiceFields), originalSpices);
+    const updatedSpices = ['½ TL geräuchertes Paprikapulver', 'Schwarzer Pfeffer nach Geschmack'];
+    await setInputValue(recipeSpiceInput(1), updatedSpices[0]);
+    await click('.recipe-builder-spice-row:has(input[aria-label="Gewürz 2"]) [title="Gewürz entfernen"]');
+    await waitFor(`${recipeSpiceFields}.length === 1`);
+    await addRecipeSpice(updatedSpices[1]);
     assert.ok(await evaluate("Array.from(document.querySelectorAll('.recipe-builder-footer button')).some(button => button.textContent.trim() === 'Rezept löschen')"));
     await setInputValue(servingInput, '4');
     assert.deepEqual(await evaluate(macroCards), ['40 kcal pro Portion', '3 g pro Portion', '1 g pro Portion', '4 g pro Portion']);
@@ -1011,6 +1088,9 @@ try {
     await setInputValue(servingInput, '4');
     await clickButton('.recipe-builder-footer', 'Rezept speichern');
     await waitFor("!document.querySelector('.recipe-builder-page')");
+    const updatedRecipe = await request(`/recipes/${recipe.id}`);
+    assert.deepEqual(updatedRecipe.spices, updatedSpices);
+    assert.equal(updatedRecipe.ingredients.length, 1);
     assert.equal(await evaluate("document.querySelector('.recipe-card .nutrition-mini') === null"), true);
     await clickButton('.recipe-card', 'Nährwerte');
     await waitFor("document.querySelector('.recipe-card .nutrition-mini strong')?.textContent === '40'");
@@ -1034,6 +1114,15 @@ try {
     await waitFor("document.querySelector('.recipe-card-image img')?.naturalWidth > 0");
     await clickButton('.recipe-card', 'Zubereiten');
     await waitFor("document.querySelector('.prepare-image img')?.naturalWidth > 0");
+    assert.equal(await evaluate("document.querySelector('.prepare-spices h4')?.textContent.trim()"), 'Gewürze');
+    assert.deepEqual(
+      await evaluate("Array.from(document.querySelectorAll('.prepare-spice-list > li'), row => row.textContent.trim())"),
+      updatedSpices,
+    );
+    assert.deepEqual(
+      await evaluate("Array.from(document.querySelectorAll('.prepare-ingredient-row > span'), row => row.textContent.trim())"),
+      [cannedFood.name],
+    );
     const layout = await evaluate(`(() => {
       const panel = document.querySelector('.prepare-panel');
       const image = panel.querySelector('.prepare-image');
@@ -1050,7 +1139,7 @@ try {
     })()`);
     assert.ok(layout.imageBottom <= layout.descriptionTop, `Recipe image overlaps the description: ${JSON.stringify(layout)}`);
     assert.ok(layout.scrolled && layout.lastStepVisible, 'Preparation steps must remain reachable by scrolling');
-    console.log(`PASS ${width}px recipe preparation: the image has its own space and all steps remain reachable`);
+    console.log(`PASS ${width}px recipe preparation: the image and steps stay reachable, and free-text spices appear separately`);
 
     const days = await evaluate(`Array.from({ length: 7 }, (_, index) => {
       const date = new Date();
@@ -1169,7 +1258,7 @@ try {
     await assertFoodPortionConversion(kilogram);
     console.log(`PASS ${width}px two-way food conversion: only the main conversion in master data, stock in kg, recipe calories per portion and live tracker grams`);
     await assertRecipeDuplicationAndTimeFilter(food.id);
-    console.log(`PASS ${width}px recipe duplication and time filter: time limits use preparation plus cooking and copying preserves recipe data`);
+    console.log(`PASS ${width}px recipes: combined time, calorie and tag filters reset, and copying preserves spice data`);
   }
 } finally {
   await send("Page.navigate", { url: "about:blank" });
