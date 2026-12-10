@@ -84,6 +84,12 @@ async function clickText(text) {
   await waitFor(`!!(${expression})`);
   await evaluate(`(${expression}).click()`);
 }
+function recipeAction(name, title) {
+  const selector = JSON.stringify(`button[title=${JSON.stringify(title)}]`);
+  return `Array.from(document.querySelectorAll('.recipe-card'))
+    .find(card => card.querySelector('.recipe-card-heading h3 span:last-child')?.textContent === ${JSON.stringify(name)})
+    ?.querySelector(${selector})`;
+}
 async function upload(file, waitForPreview = true) {
   const { root } = await send("DOM.getDocument");
   const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: 'input[type="file"][accept=".db,.sqlite,.sqlite3"]' });
@@ -154,18 +160,22 @@ try {
     // Re-selecting a valid database still works after rejecting a recipe file.
     await upload(sourceFile);
     await clickText("Gerichte");
-    await waitFor("document.querySelectorAll('.recipe-more-button').length === 1");
-    assert.equal(await evaluate("Array.from(document.querySelectorAll('.recipe-actions button')).some(button => button.textContent.includes('Exportieren'))"), false);
-    await evaluate("document.querySelector('.recipe-more-button').click()");
-    await waitFor("document.querySelectorAll('.recipe-more-menu [role=menuitem]').length === 2");
-    await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true }))");
-    assert.equal(await evaluate("!!document.querySelector('.recipe-more-menu')"), false);
-    assert.equal(await evaluate("document.activeElement.classList.contains('recipe-more-button')"), true);
-    await evaluate("document.querySelector('.recipe-more-button').click()");
-    await clickText("Exportieren");
+    const duplicateButton = recipeAction(original.name, "Gericht duplizieren");
+    const exportButton = recipeAction(original.name, "Gericht exportieren");
+    await waitFor(`!!(${duplicateButton}) && !!(${exportButton})`);
+    assert.ok(await evaluate(`(() => {
+      const button = ${duplicateButton};
+      const actionRow = button.closest('.recipe-actions')?.getBoundingClientRect();
+      const bounds = button.getBoundingClientRect();
+      return actionRow && bounds.width > 0 && bounds.height > 0 &&
+        bounds.left >= actionRow.left - 1 && bounds.right <= actionRow.right + 1 &&
+        button.textContent.trim() === 'Duplizieren';
+    })()`), `${name} copy action must be directly visible in the card`);
+    assert.ok(await evaluate(`(${exportButton}).matches('.recipe-card-heading .recipe-export-button[aria-label]') &&
+      (${exportButton}).textContent.trim() === ''`));
+    await evaluate(`(${exportButton}).click()`);
     await waitFor("document.querySelector('.recipes-page [role=status]')?.textContent.includes('heruntergeladen')");
     assert.ok(requests.some(url => url.endsWith("/recipes/7/export")));
-    assert.equal(await evaluate("!!document.querySelector('.recipe-more-menu')"), false);
 
     await clickText("Rezepte importieren");
     await waitFor("!!document.querySelector('.recipe-import-dialog')");
@@ -192,14 +202,14 @@ try {
 
     // An API failure leaves the source intact and allows a clean retry.
     rejectDuplicate = true;
-    await evaluate("document.querySelector('[aria-label=\"Weitere Aktionen fuer Vorhandenes Rezept\"]').click()");
-    await clickText("Duplizieren");
+    await evaluate(`(${duplicateButton}).focus()`);
+    assert.ok(await evaluate(`document.activeElement === (${duplicateButton})`));
+    await evaluate(`(${duplicateButton}).click()`);
     await waitFor("document.body.innerText.includes('Test: Kopie konnte nicht angelegt werden.')");
     assert.equal(await evaluate("!!document.querySelector('.recipe-builder-page')"), false);
     assert.equal((await apiData("/recipes")).length, 2);
     const duplicateRequests = requests.filter(url => url.endsWith("/recipes/7/duplicate")).length;
-    await evaluate("document.querySelector('[aria-label=\"Weitere Aktionen fuer Vorhandenes Rezept\"]').click()");
-    await clickText("Duplizieren");
+    await evaluate(`(${duplicateButton}).click()`);
     await waitFor("document.querySelector('input[aria-label=Rezeptname]')?.value === 'Vorhandenes Rezept (Kopie)'");
     assert.equal(requests.filter(url => url.endsWith("/recipes/7/duplicate")).length, duplicateRequests + 1);
     const copied = (await apiData("/recipes")).find(recipe => recipe.name === "Vorhandenes Rezept (Kopie)");
@@ -227,7 +237,7 @@ try {
     assert.deepEqual(afterCopy.find(recipe => recipe.id === original.id), original);
     assert.equal((await apiData("/weight-entries?user_id=42"))[0].weight_kg, 80);
     assert.equal(await evaluate("document.documentElement.scrollWidth > window.innerWidth"), false, `${name} overflows`);
-    assert.ok(await evaluate("Array.from(document.querySelectorAll('.recipe-card-heading h3')).every(heading => heading.getBoundingClientRect().width > 120)"), `${name} recipe names must remain readable beside the menu`);
+    assert.ok(await evaluate("Array.from(document.querySelectorAll('.recipe-card-heading h3')).every(heading => heading.getBoundingClientRect().width > 120)"), `${name} recipe names must remain readable beside export`);
     assert.ok(await evaluate("Array.from(document.querySelectorAll('.recipe-card')).every(card => card.getBoundingClientRect().height < 500)"), `${name} recipe cards must not stretch into narrow columns`);
     await evaluate("window.scrollTo(0,0)");
     await screenshot(`recipe-actions-${name}.png`);
@@ -237,12 +247,11 @@ try {
     await send("Page.reload");
     await waitFor("Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === 'Gerichte')");
     await clickText("Gerichte");
-    await waitFor("document.querySelectorAll('.recipe-more-button').length === 3");
+    await waitFor('document.querySelectorAll(\'.recipe-actions button[title="Gericht duplizieren"]\').length === 3');
     assert.equal(await evaluate("Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === 'Rezepte importieren')"), false);
-    await evaluate("document.querySelector('[aria-label=\"Weitere Aktionen fuer Vorhandenes Rezept\"]').click()");
-    await waitFor("!!document.querySelector('.recipe-more-menu')");
-    assert.equal(await evaluate("Array.from(document.querySelectorAll('.recipe-more-menu button')).map(button => button.textContent.trim()).join(',')"), "Duplizieren");
-    console.log(`${name}: separate database/recipe imports, subtle export menu, duplicate-and-edit, failure/retry, independent variant and user permissions passed`);
+    assert.equal(await evaluate("!!document.querySelector('.recipe-export-button')"), false);
+    assert.ok(await evaluate(`(${duplicateButton}).getBoundingClientRect().width > 0 && !(${duplicateButton}).disabled`));
+    console.log(`${name}: separate database/recipe imports, direct export and duplication, focus, failure/retry, independent variant and user permissions passed`);
   }
   // Duplicates must stay editable after reloads even beyond a full API page.
   nonAdmin = false;
@@ -252,8 +261,7 @@ try {
   await waitFor("Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === 'Gerichte')");
   await clickText("Gerichte");
   await waitFor("document.querySelectorAll('.recipe-card').length === 501");
-  await evaluate("document.querySelector('[aria-label=\"Weitere Aktionen fuer Vorhandenes Rezept\"]').click()");
-  await clickText("Duplizieren");
+  await evaluate(`(${recipeAction("Vorhandenes Rezept", "Gericht duplizieren")}).click()`);
   await waitFor("document.querySelector('input[aria-label=Rezeptname]')?.value === 'Vorhandenes Rezept (Kopie)' && document.querySelectorAll('.recipe-builder-ingredient').length === 1");
   await clickText("Rezept speichern");
   await waitFor("document.querySelectorAll('.recipe-card').length === 502");

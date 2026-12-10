@@ -405,6 +405,74 @@ async function assertFoodPortionConversion(kilogram) {
   await waitFor(`!${displayedConversion}`);
 }
 
+async function assertRecipeDuplicationAndTimeFilter(foodId) {
+  const source = await request("/recipes", "POST", {
+    name: "Gemüsepfanne mit Zeitangabe",
+    description: "Gemüse für zwei Portionen",
+    instructions: "Das Gemüse schneiden.\n\nIn der Pfanne anbraten.",
+    servings: 2,
+    prep_time_minutes: 10,
+    cook_time_minutes: 18,
+    tags: ["Pfannengerichte"],
+    ingredients: [{ food_id: foodId, quantity: 150, unit: "g", notes: "Fein schneiden" }],
+  });
+  const slower = await request("/recipes", "POST", {
+    name: "Ofengericht mit Zeitangabe", servings: 3, prep_time_minutes: 30, cook_time_minutes: 30,
+  });
+  const unknown = await request("/recipes", "POST", { name: "Suppe ohne Zeitangabe", servings: 2 });
+  const names = [source.name, slower.name, unknown.name];
+  const cards = "Array.from(document.querySelectorAll('.recipe-card .recipe-title-with-emoji > span:last-child'), title => title.textContent.trim())";
+  const fixtures = `${cards}.filter(name => ${JSON.stringify(names)}.includes(name)).sort()`;
+
+  await click('.nutrition-sheet-top button[aria-label="Menü einklappen"]');
+  await click('[title="Gerichte"]');
+  if (await evaluate("Boolean(document.querySelector('.recipe-builder-page'))")) {
+    await clickButton(".recipe-builder-footer", "Abbrechen");
+  }
+  await clickButton(".topbar-actions", "Aktualisieren");
+  await waitFor(`${fixtures}.length === 3`);
+
+  const filter = ".recipe-filter-row";
+  const label = "Max. Zubereitungszeit (Min.)";
+  assert.equal(await readField(filter, label), "");
+  for (const [limit, expected] of [["27", []], ["28", [source.name]], ["60", names.slice(0, 2).sort()], ["", names.toSorted()]]) {
+    await fill(filter, label, limit);
+    await waitFor(`JSON.stringify(${fixtures}) === ${JSON.stringify(JSON.stringify(expected))}`);
+  }
+
+  const card = name => `Array.from(document.querySelectorAll('.recipe-card'))
+    .find(card => card.querySelector('.recipe-title-with-emoji > span:last-child')?.textContent.trim() === ${JSON.stringify(name)})`;
+  assert.match(await evaluate(`(${card(source.name)}).querySelector('.recipe-card-meta').textContent`), /28\s*min/);
+  assert.doesNotMatch(await evaluate(`(${card(unknown.name)}).querySelector('.recipe-card-meta').textContent`), /\d+\s*min/);
+  const duplicate = `(${card(source.name)})?.querySelector('button[title="Gericht duplizieren"]')`;
+  await waitFor(`Boolean((${duplicate})?.getClientRects().length)`);
+  await evaluate(`(${duplicate}).click()`);
+
+  const recipeName = "document.querySelector('.recipe-builder-page input[aria-label=Rezeptname]')";
+  const copyName = `${source.name} (Kopie)`;
+  await waitFor(`${recipeName}?.value === ${JSON.stringify(copyName)}`);
+  const copy = (await request("/recipes")).find(recipe => recipe.name === copyName);
+  assert.ok(copy, "Duplizieren speichert ein eigenes Gericht");
+  assert.notEqual(copy.id, source.id);
+  for (const key of ["description", "instructions", "servings", "prep_time_minutes", "cook_time_minutes", "tags"]) {
+    assert.deepEqual(copy[key], source[key], key);
+  }
+  const [originalIngredient] = source.ingredients;
+  assert.equal(copy.ingredients.length, 1);
+  const [copiedIngredient] = copy.ingredients;
+  assert.notEqual(copiedIngredient.id, originalIngredient.id);
+  for (const key of ["food_id", "quantity", "unit", "notes"]) {
+    assert.equal(copiedIngredient[key], originalIngredient[key], key);
+  }
+
+  const renamed = "Gemüsepfanne als eigene Kopie";
+  await setInputValue(recipeName, renamed);
+  await clickButton(".recipe-builder-footer", "Rezept speichern");
+  await waitFor(`!(${recipeName}) && ${cards}.includes(${JSON.stringify(renamed)})`);
+  assert.equal((await request(`/recipes/${source.id}`)).name, source.name);
+  assert.equal((await request(`/recipes/${copy.id}`)).name, renamed);
+}
+
 try {
   await send("Page.enable");
   await send("Runtime.enable");
@@ -1100,6 +1168,8 @@ try {
     }
     await assertFoodPortionConversion(kilogram);
     console.log(`PASS ${width}px two-way food conversion: only the main conversion in master data, stock in kg, recipe calories per portion and live tracker grams`);
+    await assertRecipeDuplicationAndTimeFilter(food.id);
+    console.log(`PASS ${width}px recipe duplication and time filter: time limits use preparation plus cooking and copying preserves recipe data`);
   }
 } finally {
   await send("Page.navigate", { url: "about:blank" });

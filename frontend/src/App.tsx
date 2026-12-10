@@ -16,7 +16,6 @@ import {
   inventorySnapshotGramsPerUnit,
   unitQuantityToGrams,
 } from "./productUnitDefaults";
-import { RecipeActionsMenu } from "./RecipeActionsMenu";
 import { RecipeImage, RecipeImageField } from "./RecipeImage";
 import { RecipeImportDialog } from "./RecipeImportDialog";
 import { recipeImageUpdate } from "./recipeImagePath";
@@ -44,6 +43,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  Copy,
   Database,
   Download,
   Dumbbell,
@@ -618,7 +618,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.64";
+const appVersion = "3.1.65";
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
 const emptyNutrition: NutritionDay = {
@@ -11584,6 +11584,11 @@ function getIngredientCalories(
   );
 }
 
+function recipeDurationMinutes(recipe: Recipe) {
+  const { prep_time_minutes: prep, cook_time_minutes: cook } = recipe;
+  return prep == null && cook == null ? null : (prep ?? 0) + (cook ?? 0);
+}
+
 function RecipesPage({
   editingRecipeId,
   editorOpen,
@@ -11716,6 +11721,7 @@ function RecipesPage({
     {},
   );
   const [recipeTagFilter, setRecipeTagFilter] = useState("all");
+  const [recipeTimeLimit, setRecipeTimeLimit] = useState("");
   const [recipeSort, setRecipeSort] = useState<RecipeSort>("name");
   const recipeCaloriesById = useMemo(() => {
     return new Map(
@@ -11738,6 +11744,7 @@ function RecipesPage({
     return [...tags].sort((a, b) => a.localeCompare(b, "de"));
   }, [recipes]);
   const visibleRecipes = useMemo(() => {
+    const timeLimit = recipeTimeLimit === "" ? null : Number(recipeTimeLimit);
     return recipes
       .filter((recipe) =>
         recipeTagFilter === "all"
@@ -11746,7 +11753,11 @@ function RecipesPage({
               (tag) => tag.toLowerCase() === recipeTagFilter.toLowerCase(),
             ),
       )
-      .slice()
+      .filter((recipe) => {
+        if (timeLimit === null) return true;
+        const duration = recipeDurationMinutes(recipe);
+        return duration !== null && duration <= timeLimit;
+      })
       .sort((first, second) => {
         if (recipeSort === "calories" || recipeSort === "calories-desc") {
           const firstCalories = recipeCaloriesById.get(first.id) ?? 0;
@@ -11770,7 +11781,7 @@ function RecipesPage({
         }
         return first.name.localeCompare(second.name, "de");
       });
-  }, [recipeCaloriesById, recipeSort, recipeTagFilter, recipes]);
+  }, [recipeCaloriesById, recipeSort, recipeTagFilter, recipeTimeLimit, recipes]);
   const preparingRecipe =
     preparingRecipeId === null
       ? null
@@ -12467,6 +12478,17 @@ function RecipesPage({
             </select>
           </label>
           <label>
+            <span>Max. Zubereitungszeit (Min.)</span>
+            <input
+              min={0}
+              onChange={(event) => setRecipeTimeLimit(event.target.value)}
+              placeholder="Beliebig"
+              step={1}
+              type="number"
+              value={recipeTimeLimit}
+            />
+          </label>
+          <label>
             <span>Sortierung</span>
             <select
               onChange={(event) =>
@@ -12486,10 +12508,11 @@ function RecipesPage({
           {recipes.length === 0 ? (
             <EmptyState label="Keine Gerichte vorhanden" />
           ) : visibleRecipes.length === 0 ? (
-            <EmptyState label="Keine Gerichte fuer diesen Tag vorhanden" />
+            <EmptyState label="Keine Gerichte für diese Filter vorhanden" />
           ) : (
             visibleRecipes.map((recipe) => {
               const caloriesPerServing = recipeCaloriesById.get(recipe.id) ?? 0;
+              const duration = recipeDurationMinutes(recipe);
               return (
                 <article className="recipe-card" key={recipe.id}>
                   <RecipeImage
@@ -12506,16 +12529,23 @@ function RecipesPage({
                           </span>
                           <span>{recipe.name}</span>
                         </h3>
-                        <RecipeActionsMenu
-                          name={recipe.name}
-                          busy={transferBusy}
-                          onDuplicate={() => onDuplicateRecipe(recipe.id)}
-                          onExport={onExportRecipe ? () => onExportRecipe(recipe) : undefined}
-                        />
+                        {onExportRecipe && (
+                          <button
+                            aria-label={`Gericht ${recipe.name} exportieren`}
+                            className="icon-button compact recipe-export-button"
+                            disabled={transferBusy}
+                            onClick={() => onExportRecipe(recipe)}
+                            title="Gericht exportieren"
+                            type="button"
+                          >
+                            <Download size={16} />
+                          </button>
+                        )}
                       </div>
                       <span className="recipe-card-meta">
                         <span>{formatFractionalQuantity(recipe.servings)} Portionen</span>
                         <span>{formatNumber(caloriesPerServing, 0)} kcal / Portion</span>
+                        {duration !== null && <span>{formatNumber(duration, 0)} min</span>}
                       </span>
                       {(recipe.tags ?? []).length > 0 && (
                         <div className="recipe-tags">
@@ -12534,6 +12564,16 @@ function RecipesPage({
                       >
                         <Pencil size={16} />
                         Bearbeiten
+                      </button>
+                      <button
+                        className="button secondary"
+                        disabled={transferBusy}
+                        onClick={() => onDuplicateRecipe(recipe.id)}
+                        title="Gericht duplizieren"
+                        type="button"
+                      >
+                        <Copy size={16} />
+                        Duplizieren
                       </button>
                       <button
                         className="button secondary"

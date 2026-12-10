@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.65
+
+- Jedes Gericht hat eine sichtbare Aktion zum Duplizieren. Die Kopie öffnet sich direkt zum Bearbeiten.
+- Die Gerichteübersicht zeigt die Zubereitungszeit aus Vorbereitung und Garzeit und lässt sich nach einer maximalen Dauer filtern.
+
 ## 3.1.64
 
 - Trainingsserien lassen sich im Trainingstab und im Kalender um einen Tag vorverlegen, wenn der Vortag in der Serie frei ist.
