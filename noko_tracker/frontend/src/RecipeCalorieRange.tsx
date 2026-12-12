@@ -11,6 +11,7 @@ type Drag = {
 };
 
 const maximumCalories = 1000;
+const calorieTicks = [0, 200, 400, 600, 800, maximumCalories];
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -129,6 +130,16 @@ export function RecipeCalorieRange({ value, onChange }: {
         onPointerCancel={clearDrag}
         onLostPointerCapture={clearDrag}
       >
+        {calorieTicks.map((tick) => (
+          <span
+            aria-hidden="true"
+            className="recipe-calorie-tick"
+            key={tick}
+            style={{ left: trackPercent(tick) }}
+          >
+            <span>{formatCalories(tick)}</span>
+          </span>
+        ))}
         <div
           aria-hidden="true"
           className="recipe-calorie-fill"
@@ -160,10 +171,6 @@ export function RecipeCalorieRange({ value, onChange }: {
           style={{ left: trackPercent(max) }}
           type="button"
         />
-      </div>
-      <div aria-hidden="true" className="recipe-calorie-axis">
-        <span>0</span>
-        <span>1.000 kcal</span>
       </div>
     </div>
   );

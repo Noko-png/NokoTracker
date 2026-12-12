@@ -1,4 +1,5 @@
 import math
+from dataclasses import dataclass
 from fractions import Fraction
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -169,6 +170,73 @@ def recipe_ingredient_requirements(recipe: models.Recipe) -> list[dict]:
         {"food": ingredient.food, "quantity": ingredient.quantity, "unit": ingredient.unit}
         for ingredient in recipe.ingredients
     ])
+
+
+@dataclass
+class RecipeShoppingRequirement:
+    food: models.Food
+    unit: str
+    grams: float
+
+
+def inventory_amount_in_grams(items: list[models.InventoryItem]) -> float:
+    return normalized_quantity(sum(amount_in_grams(item, item.quantity, item.unit) for item in items))
+
+
+def recipe_shopping_requirements(
+    db: Session,
+    recipe: models.Recipe,
+) -> tuple[list[RecipeShoppingRequirement], bool]:
+    totals: dict[int, RecipeShoppingRequirement] = {}
+    source_recipes: dict[int, models.Recipe | None] = {}
+    remaining_prepared_stock: dict[int, float] = {}
+    requires_subrecipe_preparation = False
+    pending = [(recipe, 1.0, (recipe.id,))]
+
+    while pending:
+        current_recipe, scale, ancestors = pending.pop()
+        for requirement in recipe_ingredient_requirements(current_recipe):
+            food = requirement["food"]
+            unit = requirement["unit"]
+            grams = amount_in_grams(food, requirement["quantity"], unit) * scale
+            if not math.isfinite(grams):
+                raise HTTPException(422, "Die benötigte Zutatenmenge ist zu groß.")
+
+            if food.id not in source_recipes:
+                source_recipes[food.id] = (
+                    db.query(models.Recipe)
+                    .filter(models.Recipe.prepared_food_id == food.id)
+                    .order_by(models.Recipe.is_archived, models.Recipe.id)
+                    .first()
+                )
+            subrecipe = source_recipes[food.id]
+            if subrecipe is None:
+                total = totals.setdefault(food.id, RecipeShoppingRequirement(food, unit, 0.0))
+                total.grams += grams
+                if not math.isfinite(total.grams):
+                    raise HTTPException(422, "Die benötigte Zutatenmenge ist zu groß.")
+                continue
+
+            if food.id not in remaining_prepared_stock:
+                remaining_prepared_stock[food.id] = inventory_amount_in_grams(matching_inventory_items(db, food.id))
+            available_grams = remaining_prepared_stock[food.id]
+            remaining_prepared_stock[food.id] = max(0.0, available_grams - grams)
+            missing_grams = normalized_quantity(grams - available_grams)
+            if missing_grams <= 0.000001:
+                continue
+
+            if subrecipe.id in ancestors:
+                raise HTTPException(422, f"Rezept-Zyklus erkannt: „{subrecipe.name}“ wird über sich selbst benötigt.")
+            if not subrecipe.ingredients:
+                raise HTTPException(422, f"Für „{subrecipe.name}“ sind keine Zutaten zum Einkaufen hinterlegt.")
+
+            batch_grams = nutrition_service.food_amount_in_grams(food, subrecipe.servings, "Portion")
+            if not math.isfinite(batch_grams) or batch_grams <= 0:
+                raise HTTPException(422, f"Die Portionsmenge von „{subrecipe.name}“ ist ungültig.")
+            requires_subrecipe_preparation = True
+            pending.append((subrecipe, missing_grams / batch_grams, (*ancestors, subrecipe.id)))
+
+    return list(totals.values()), requires_subrecipe_preparation
 
 
 def recipe_ingredient_amount(food: models.Food, quantity: float, unit: str) -> float:
@@ -399,23 +467,18 @@ def sync_missing_recipe_ingredients_to_shopping_list(
     db: Session = Depends(get_db),
 ):
     recipe = get_recipe_or_404(db, recipe_id)
+    requirements, requires_subrecipe_preparation = recipe_shopping_requirements(db, recipe)
     missing_ingredients = []
     changed_items: list[models.ShoppingListItem] = []
 
-    for requirement in recipe_ingredient_requirements(recipe):
-        food = requirement["food"]
-        required_quantity = normalized_quantity(requirement["quantity"])
-        unit = requirement["unit"]
+    for requirement in requirements:
+        food = requirement.food
+        unit = requirement.unit
         shopping_unit = shopping_unit_for_food(food, unit)
-        required_grams = amount_in_grams(food, required_quantity, unit)
+        required_quantity = quantity_in_unit(food, requirement.grams, unit)
         inventory_items = matching_inventory_items(db, food.id)
-        available_grams = normalized_quantity(
-            sum(
-                amount_in_grams(item, item.quantity, item.unit)
-                for item in inventory_items
-            )
-        )
-        missing_grams = normalized_quantity(required_grams - available_grams)
+        available_grams = inventory_amount_in_grams(inventory_items)
+        missing_grams = normalized_quantity(requirement.grams - available_grams)
         missing_quantity = quantity_in_unit(food, missing_grams, unit)
         if missing_grams <= 0.000001:
             continue
@@ -491,6 +554,7 @@ def sync_missing_recipe_ingredients_to_shopping_list(
     return {
         "recipe_id": recipe.id,
         "recipe_name": recipe.name,
+        "requires_subrecipe_preparation": requires_subrecipe_preparation,
         "missing": missing_ingredients,
     }
 

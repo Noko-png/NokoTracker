@@ -377,6 +377,7 @@ export type RecipeShoppingListSyncResult = {
   recipe_id: number;
   recipe_name: string;
   missing: RecipeShoppingListMissingIngredient[];
+  requires_subrecipe_preparation?: boolean;
 };
 
 export type RecipePrepareConsumedIngredient = {

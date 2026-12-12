@@ -3637,8 +3637,7 @@ th {
   font-weight: 800;
 }
 
-.recipe-calorie-heading,
-.recipe-calorie-axis {
+.recipe-calorie-heading {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -3649,15 +3648,11 @@ th {
   color: var(--text-strong);
 }
 
-.recipe-calorie-axis {
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
 .recipe-calorie-track {
   position: relative;
   height: 36px;
   margin-inline: 18px;
+  margin-bottom: 0.85rem;
   cursor: crosshair;
   touch-action: none;
   user-select: none;
@@ -3677,6 +3672,33 @@ th {
   inset-inline: 0;
   background: var(--line);
   content: "";
+}
+
+.recipe-calorie-tick {
+  position: absolute;
+  inset-block: 0;
+  width: 0;
+  pointer-events: none;
+}
+
+.recipe-calorie-tick::before {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  background: var(--muted);
+  opacity: 0.75;
+  content: "";
+}
+
+.recipe-calorie-tick > span {
+  position: absolute;
+  top: 100%;
+  transform: translateX(-50%);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .recipe-calorie-fill {

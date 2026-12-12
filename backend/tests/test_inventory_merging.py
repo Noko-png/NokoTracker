@@ -415,6 +415,113 @@ class InventoryMergingTest(unittest.TestCase):
             row = db.get(models.InventoryItem, first["id"])
             self.assertEqual(nutrition_service.food_amount_in_grams(row, row.quantity, row.unit), 600)
 
+    def test_recipe_shopping_expands_missing_portions_and_shares_leaf_stock(self):
+        tomato = self.call("POST", "/foods", {
+            "name": "Tomate", "product_unit_id": self.gram["id"], "serving_size": 1, "serving_unit": "g",
+        }, status=201)
+        onion = self.call("POST", "/foods", {
+            "name": "Zwiebel", "product_unit_id": self.gram["id"], "serving_size": 1, "serving_unit": "g",
+        }, status=201)
+        base = self.call("POST", "/recipes", {
+            "name": "Soffritto", "servings": 2, "ingredients": [
+                {"food_id": tomato["id"], "quantity": 100, "unit": "g"},
+                {"food_id": onion["id"], "quantity": 200, "unit": "g"},
+            ],
+        }, status=201)
+        sauce = self.call("POST", "/recipes", {
+            "name": "Tomatensauce", "servings": 4, "spices": ["Salz nach Geschmack"], "ingredients": [
+                {"food_id": tomato["id"], "quantity": .4, "unit": "kg"},
+                {"food_id": base["prepared_food_id"], "quantity": 2, "unit": "Portion"},
+            ],
+        }, status=201)
+        main = self.call("POST", "/recipes", {
+            "name": "Tomatenauflauf", "ingredients": [
+                {"food_id": tomato["id"], "quantity": 50, "unit": "g"},
+                {"food_id": sauce["prepared_food_id"], "quantity": 3, "unit": "Portion"},
+            ],
+        }, status=201)
+        self.call("DELETE", f'/recipes/{base["id"]}?keep_reference=true', status=204)
+        self.store(1, "Portion", name=sauce["name"], food_id=sauce["prepared_food_id"])
+        self.store(60, "g", name=tomato["name"], food_id=tomato["id"])
+        self.store(25, "g", name=onion["name"], food_id=onion["id"])
+        purchase = self.call("POST", "/shopping-list", {
+            "name": tomato["name"], "food_id": tomato["id"], "quantity": 10, "unit": "g",
+        }, status=201)
+        before = self.call("GET", "/inventory")
+
+        self.call("POST", f'/recipes/{main["id"]}/prepare', status=422)
+        self.assertEqual(self.call("GET", "/shopping-list"), [purchase])
+        result = self.call("POST", f'/recipes/{main["id"]}/sync-shopping-list')
+
+        # Two of three sauce portions are missing. Their share of the sauce
+        # and soffritto plus the direct ingredient requires 300 g of tomato.
+        self.assertTrue(result["requires_subrecipe_preparation"])
+        missing = {row["name"]: row for row in result["missing"]}
+        self.assertEqual(len(result["missing"]), 2)
+        self.assertEqual(set(missing), {"Tomate", "Zwiebel"})
+        self.assertEqual(missing["Tomate"]["action"], "updated")
+        self.assertEqual(missing["Tomate"]["shopping_item"]["id"], purchase["id"])
+        self.assertEqual(missing["Zwiebel"]["action"], "created")
+        self.assertCountEqual(
+            [(row["name"], row["quantity"], row["unit"]) for row in self.call("GET", "/shopping-list")],
+            [("Tomate", 250, "g"), ("Zwiebel", 75, "g")],
+        )
+        self.assertEqual(self.call("GET", "/inventory"), before)
+
+    def test_recipe_shopping_distinguishes_raw_stock_from_prepared_stock(self):
+        self.store(120, "g")
+        child = self.call("POST", "/recipes", {
+            "name": "Teig", "servings": 2,
+            "ingredients": [{"food_id": self.food["id"], "quantity": 120, "unit": "g"}],
+        }, status=201)
+        main = self.call("POST", "/recipes", {
+            "name": "Pizza",
+            "ingredients": [{"food_id": child["prepared_food_id"], "quantity": 1, "unit": "Portion"}],
+        }, status=201)
+        before = self.call("GET", "/inventory")
+        sync_path = f'/recipes/{main["id"]}/sync-shopping-list'
+        prepare_path = f'/recipes/{main["id"]}/prepare'
+
+        self.call("POST", prepare_path, status=422)
+        result = self.call("POST", sync_path)
+        self.assertTrue(result["requires_subrecipe_preparation"])
+        self.assertEqual(result["missing"], [])
+        self.assertEqual(self.call("GET", "/shopping-list"), [])
+        self.assertEqual(self.call("GET", "/inventory"), before)
+
+        child_stock = self.call("POST", f'/recipes/{child["id"]}/prepare', status=201)["inventory_item"]
+        result = self.call("POST", sync_path)
+        self.assertFalse(result["requires_subrecipe_preparation"])
+        self.assertEqual(result["missing"], [])
+        self.call("POST", prepare_path, status=201)
+        self.assertEqual(self.call("GET", f'/inventory/{child_stock["id"]}')["quantity"], 1)
+
+    def test_recipe_shopping_rejects_a_cycle_without_changing_list_or_stock(self):
+        first = self.call("POST", "/recipes", {
+            "name": "Teig A",
+            "ingredients": [{"food_id": self.food["id"], "quantity": 200, "unit": "g"}],
+        }, status=201)
+        second = self.call("POST", "/recipes", {
+            "name": "Teig B",
+            "ingredients": [{"food_id": first["prepared_food_id"], "quantity": 1, "unit": "Portion"}],
+        }, status=201)
+        # A cycle could already exist in data created before expansion.
+        with Session(self.engine) as db:
+            db.add(models.RecipeIngredient(
+                recipe_id=first["id"], food_id=second["prepared_food_id"], quantity=1, unit="Portion",
+            ))
+            db.commit()
+        self.store(50, "g")
+        purchase = self.call("POST", "/shopping-list", {
+            "name": self.food["name"], "food_id": self.food["id"], "quantity": 1, "unit": "kg",
+        }, status=201)
+        before = self.call("GET", "/inventory")
+
+        failed = self.call("POST", f'/recipes/{first["id"]}/sync-shopping-list', status=422)
+        self.assertIn("Teig", failed["detail"])
+        self.assertEqual(self.call("GET", "/shopping-list"), [purchase])
+        self.assertEqual(self.call("GET", "/inventory"), before)
+
     def test_prepared_portions_can_be_planned_across_seven_days_without_replacing_meals(self):
         self.store(1, "kg")
         recipe = self.call("POST", "/recipes", {

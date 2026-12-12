@@ -1426,6 +1426,7 @@ class RecipeShoppingListMissingIngredient(BaseModel):
 class RecipeShoppingListSyncRead(BaseModel):
     recipe_id: int
     recipe_name: str
+    requires_subrecipe_preparation: bool = False
     missing: list[RecipeShoppingListMissingIngredient]
 
 

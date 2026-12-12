@@ -26,6 +26,7 @@ await new Promise((resolve, reject) => {
 const pending = new Map();
 let sequence = 0;
 let rejectInventorySave = false;
+let confirmRecipeShopping = false;
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
     const id = ++sequence;
@@ -56,6 +57,11 @@ socket.addEventListener("message", ({ data }) => {
         requestId, url: request.url.replace("http://127.0.0.1:8000", api),
       });
     }
+  } else if (message.method === "Page.javascriptDialogOpening") {
+    const accept = confirmRecipeShopping && message.params.type === "confirm"
+      && /Fehlende Zutaten.*Einkaufsliste/.test(message.params.message);
+    if (accept) confirmRecipeShopping = false;
+    void send("Page.handleJavaScriptDialog", { accept });
   }
 });
 async function evaluate(expression) {
@@ -570,6 +576,14 @@ async function assertRecipeDuplicationAndTimeFilter(foodId, width) {
   }
 
   assert.deepEqual(await evaluate(calorieRange), [0, 1000]);
+  assert.deepEqual(
+    await evaluate(`Array.from(document.querySelectorAll('.recipe-calorie-track .recipe-calorie-tick'), tick =>
+      [tick.textContent.trim(), tick.style.left, getComputedStyle(tick).pointerEvents])`),
+    [
+      ["0", "0%", "none"], ["200", "20%", "none"], ["400", "40%", "none"],
+      ["600", "60%", "none"], ["800", "80%", "none"], ["1.000", "100%", "none"],
+    ],
+  );
   assert.equal(await evaluate(`${handle(caloriesMinLabel)}.getAttribute('aria-valuemin')`), "0");
   assert.equal(await evaluate(`${handle(caloriesMaxLabel)}.getAttribute('aria-valuemax')`), "1000");
 
@@ -656,6 +670,69 @@ async function assertRecipeDuplicationAndTimeFilter(foodId, width) {
   const editedCopy = await request(`/recipes/${copy.id}`);
   assert.equal(editedCopy.name, renamed);
   assert.deepEqual(editedCopy.spices, ["1 Prise Kreuzkümmel", source.spices[1]]);
+}
+
+async function assertNestedRecipeShopping(gramUnit) {
+  const tomatoes = await request("/foods", "POST", {
+    name: "Tomaten für Saucenregression", product_unit_id: gramUnit.id,
+  });
+  const onions = await request("/foods", "POST", {
+    name: "Zwiebeln für Saucenregression", product_unit_id: gramUnit.id,
+  });
+  const sauce = await request("/recipes", "POST", {
+    name: "Tomatensauce für Einkaufsregression", servings: 4,
+    ingredients: [
+      { food_id: tomatoes.id, quantity: 240, unit: "g" },
+      { food_id: onions.id, quantity: 160, unit: "g" },
+    ],
+  });
+  const main = await request("/recipes", "POST", {
+    name: "Gericht mit Tomatensauce für Einkaufsregression", servings: 3,
+    ingredients: [{ food_id: sauce.prepared_food_id, quantity: 3, unit: "Portion" }],
+  });
+  const storedSauce = await request("/inventory", "POST", {
+    name: sauce.name, food_id: sauce.prepared_food_id, quantity: 1, unit: "Portion",
+  });
+  const storedTomatoes = await request("/inventory", "POST", {
+    name: tomatoes.name, food_id: tomatoes.id, quantity: 30, unit: "g",
+  });
+
+  await clickButton(".topbar-actions", "Aktualisieren");
+  const card = `Array.from(document.querySelectorAll('.recipe-card'))
+    .find(card => card.querySelector('.recipe-title-with-emoji > span:last-child')?.textContent === ${JSON.stringify(main.name)})
+  `;
+  const prepare = `Array.from((${card})?.querySelectorAll('.recipe-actions button') ?? [])
+    .find(button => button.textContent.trim() === 'Zubereiten')`;
+  await waitFor(`Boolean(${prepare})`);
+  await evaluate(`(${prepare}).click()`);
+  await waitFor(`document.querySelector('.prepare-panel h2')?.textContent.includes(${JSON.stringify(main.name)})`);
+
+  const shoppingRows = "Array.from(document.querySelectorAll('.prepare-stock-missing-list .prepare-stock-missing-row > span'), row => row.textContent.trim())";
+  confirmRecipeShopping = true;
+  try {
+    await clickButton(".prepare-panel", "Gericht zubereiten");
+    await waitFor(`${shoppingRows}.length === 2`);
+    assert.equal(confirmRecipeShopping, false, "The preparation asks before adding the missing ingredients");
+    assert.deepEqual(
+      await evaluate(`${shoppingRows}.sort()`),
+      [tomatoes.name, onions.name].sort(),
+    );
+  } finally {
+    confirmRecipeShopping = false;
+  }
+
+  const shopping = await request("/shopping-list");
+  assert.deepEqual(
+    shopping.filter(item => [tomatoes.id, onions.id].includes(item.food_id))
+      .map(item => [item.name, item.quantity, item.unit]).sort(),
+    [[tomatoes.name, 90, "g"], [onions.name, 80, "g"]].sort(),
+  );
+  assert.equal(shopping.some(item => item.food_id === sauce.prepared_food_id || item.name === sauce.name), false);
+  const inventory = await request("/inventory");
+  assert.equal(inventory.find(item => item.id === storedSauce.id)?.quantity, 1);
+  assert.equal(inventory.find(item => item.id === storedTomatoes.id)?.quantity, 30);
+  assert.equal(inventory.some(item => item.food_id === main.prepared_food_id), false);
+  await click('.prepare-panel [title="Schliessen"]');
 }
 
 try {
@@ -1378,6 +1455,8 @@ try {
     console.log(`PASS ${width}px two-way food conversion: main conversion in master data, stock in kg, shopping weights, recipe calories per portion and live tracker grams`);
     await assertRecipeDuplicationAndTimeFilter(food.id, width);
     console.log(`PASS ${width}px recipes: preparation and total times, drag-selectable calorie range, combined filters and independent copies`);
+    await assertNestedRecipeShopping(unit);
+    console.log(`PASS ${width}px recipe shopping: partial prepared stock produces only the missing quantities of individual ingredients`);
   }
 } finally {
   await send("Page.navigate", { url: "about:blank" });

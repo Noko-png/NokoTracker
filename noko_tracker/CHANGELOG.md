@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.69
+
+- Fehlen beim Zubereiten referenzierte Gerichte, setzt NokoTracker deren fehlende Einzelzutaten auf die Einkaufsliste. Vorhandene Portionen und Zutaten werden angerechnet.
+- Die Kalorienskala der Gerichteübersicht zeigt Teilstriche und Werte in Schritten von 200 kcal.
+
 ## 3.1.68
 
 - Die Einkaufsliste und ihre Dashboard-Vorschau zeigen zu Portionen und anderen Einheiten das Gesamtgewicht in Gramm, wenn eine Gewichtsumrechnung verfügbar ist.

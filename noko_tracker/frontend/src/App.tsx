@@ -620,7 +620,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.68";
+const appVersion = "3.1.69";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -11811,6 +11811,8 @@ function RecipesPage({
   const preparingSpices = preparingRecipe?.spices ?? [];
   const preparingShoppingSyncResult =
     preparingRecipe === null ? null : shoppingSyncResults[preparingRecipe.id] ?? null;
+  const preparingNeedsSubrecipes = preparingShoppingSyncResult?.requires_subrecipe_preparation;
+  const preparingHasShortage = preparingNeedsSubrecipes || Boolean(preparingShoppingSyncResult?.missing.length);
   const preparingShoppingSyncing =
     preparingRecipe !== null && shoppingSyncingRecipeId === preparingRecipe.id;
   const preparingInventoryBusy =
@@ -11843,10 +11845,6 @@ function RecipesPage({
         ...current,
         [recipeId]: result,
       }));
-      return result;
-    } catch {
-      // The global API notice already shows the error.
-      return null;
     } finally {
       setShoppingSyncingRecipeId(null);
     }
@@ -11896,16 +11894,14 @@ function RecipesPage({
           return;
         }
 
-        const result = await syncPreparingRecipeShoppingList(recipeId);
-        setPrepareMessages((current) => ({
-          ...current,
-          [recipeId]:
-            result === null
-              ? "Fehlende Zutaten konnten nicht auf die Einkaufsliste gesetzt werden."
-              : result.missing.length === 0
-                ? "Bestand reicht inzwischen aus."
-                : "Fehlende Zutaten wurden auf die Einkaufsliste gesetzt.",
-        }));
+        try {
+          await syncPreparingRecipeShoppingList(recipeId);
+        } catch (shoppingError) {
+          setPrepareMessages((current) => ({
+            ...current,
+            [recipeId]: apiErrorMessage(shoppingError),
+          }));
+        }
         return;
       }
 
@@ -12803,22 +12799,14 @@ function RecipesPage({
               )}
               {preparingShoppingSyncResult && (
                 <div
-                  className={`prepare-stock-result ${
-                    preparingShoppingSyncResult.missing.length === 0
-                      ? "complete"
-                      : "missing"
-                  }`}
+                  className={`prepare-stock-result ${preparingHasShortage ? "missing" : "complete"}`}
                 >
                   <div className="prepare-stock-result-head">
-                    {preparingShoppingSyncResult.missing.length === 0 ? (
-                      <CheckCircle2 size={18} />
-                    ) : (
-                      <AlertTriangle size={18} />
-                    )}
+                    {preparingHasShortage ? <AlertTriangle size={18} /> : <CheckCircle2 size={18} />}
                     <strong>
-                      {preparingShoppingSyncResult.missing.length === 0
-                        ? "Bestand reicht aus"
-                        : `${preparingShoppingSyncResult.missing.length} fehlende Zutaten`}
+                      {preparingShoppingSyncResult.missing.length > 0
+                        ? "Fehlende Zutaten auf der Einkaufsliste"
+                        : preparingNeedsSubrecipes ? "Einzelzutaten sind vorhanden" : "Bestand reicht aus"}
                     </strong>
                   </div>
                   {preparingShoppingSyncResult.missing.length > 0 && (
@@ -12838,6 +12826,7 @@ function RecipesPage({
                       ))}
                     </div>
                   )}
+                  {preparingNeedsSubrecipes && <p>Bereite fehlende Teilgerichte zuerst separat zu.</p>}
                 </div>
               )}
             </section>
