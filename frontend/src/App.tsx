@@ -620,7 +620,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.66";
+const appVersion = "3.1.67";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -11598,9 +11598,8 @@ function recipeDurationMinutes(recipe: Recipe) {
 const initialRecipeFilters: RecipeFilterValues = {
   tags: [],
   totalMinutes: null,
-  cookMinutes: null,
-  minCalories: 0,
-  maxCalories: null,
+  prepMinutes: null,
+  calories: null,
 };
 
 function matchesRecipeTime(minutes: number | null | undefined, limit: number | null) {
@@ -11761,23 +11760,22 @@ function RecipesPage({
     return [...tags.values()].sort((a, b) => a.localeCompare(b, "de"));
   }, [recipes]);
   const recipeFilterBounds = useMemo(() => {
-    const bounds = { totalMinutes: 0, cookMinutes: 0, calories: 0 };
+    const bounds = { totalMinutes: 0, prepMinutes: 0 };
     for (const recipe of recipes) {
       bounds.totalMinutes = Math.max(bounds.totalMinutes, recipeDurationMinutes(recipe) ?? 0);
-      bounds.cookMinutes = Math.max(bounds.cookMinutes, recipe.cook_time_minutes ?? 0);
-      bounds.calories = Math.max(bounds.calories, Math.round(recipeCaloriesById.get(recipe.id) ?? 0));
+      bounds.prepMinutes = Math.max(bounds.prepMinutes, recipe.prep_time_minutes ?? 0);
     }
     return bounds;
-  }, [recipeCaloriesById, recipes]);
+  }, [recipes]);
   const visibleRecipes = useMemo(() => {
-    const { totalMinutes, cookMinutes, minCalories, maxCalories, tags } = recipeFilters;
+    const { totalMinutes, prepMinutes, calories: calorieRange, tags } = recipeFilters;
     const tagKeys = tags.map((tag) => tag.toLowerCase());
     return recipes
       .filter((recipe) => {
         const calories = Math.round(recipeCaloriesById.get(recipe.id) ?? 0);
         return matchesRecipeTime(recipeDurationMinutes(recipe), totalMinutes)
-          && matchesRecipeTime(recipe.cook_time_minutes, cookMinutes)
-          && calories >= minCalories && (maxCalories === null || calories <= maxCalories)
+          && matchesRecipeTime(recipe.prep_time_minutes, prepMinutes)
+          && (calorieRange === null || (calories >= calorieRange[0] && calories <= calorieRange[1]))
           && tagKeys.every((key) => recipe.tags?.some((tag) => tag.trim().toLowerCase() === key));
       })
       .sort((first, second) => {
@@ -12594,7 +12592,10 @@ function RecipesPage({
                       <span className="recipe-card-meta">
                         <span>{formatFractionalQuantity(recipe.servings)} Portionen</span>
                         <span>{formatNumber(caloriesPerServing, 0)} kcal / Portion</span>
-                        {duration !== null && <span>{formatNumber(duration, 0)} min</span>}
+                        {recipe.prep_time_minutes != null && (
+                          <span>{formatNumber(recipe.prep_time_minutes, 0)} min Vorbereitung</span>
+                        )}
+                        {duration !== null && <span>{formatNumber(duration, 0)} min gesamt</span>}
                       </span>
                       {(recipe.tags ?? []).length > 0 && (
                         <div className="recipe-tags">

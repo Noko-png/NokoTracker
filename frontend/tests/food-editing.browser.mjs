@@ -416,7 +416,7 @@ async function addRecipeSpice(value) {
   await setInputValue(input, value);
 }
 
-async function assertRecipeDuplicationAndTimeFilter(foodId) {
+async function assertRecipeDuplicationAndTimeFilter(foodId, width) {
   const source = await request("/recipes", "POST", {
     name: "Gemüsepfanne mit Zeitangabe",
     description: "Gemüse für zwei Portionen",
@@ -440,7 +440,11 @@ async function assertRecipeDuplicationAndTimeFilter(foodId) {
     name: "Kaltes Gericht mit Zeitangabe", servings: 2, prep_time_minutes: 0, cook_time_minutes: 0,
     tags: ["Pfannengerichte", "Schnell"],
   });
-  const names = [source.name, slower.name, unknown.name, zero.name];
+  const highCalorie = await request("/recipes", "POST", {
+    name: "Gericht über 1.000 kcal", servings: 1,
+    ingredients: [{ food_id: foodId, quantity: 1000, unit: "g" }],
+  });
+  const names = [source.name, slower.name, unknown.name, zero.name, highCalorie.name];
   const cards = "Array.from(document.querySelectorAll('.recipe-card .recipe-title-with-emoji > span:last-child'), title => title.textContent.trim())";
   const fixtures = `${cards}.filter(name => ${JSON.stringify(names)}.includes(name)).sort()`;
 
@@ -452,17 +456,76 @@ async function assertRecipeDuplicationAndTimeFilter(foodId) {
   await clickButton(".topbar-actions", "Aktualisieren");
   await waitFor(`${fixtures}.length === ${names.length}`);
 
-  const durationLabel = "Max. Zubereitungsdauer";
-  const cookingLabel = "Max. Garzeit";
+  const durationLabel = "Max. Gesamtdauer";
+  const preparationLabel = "Max. Vorbereitungszeit";
   const caloriesMinLabel = "Minimale Kalorien pro Portion";
   const caloriesMaxLabel = "Maximale Kalorien pro Portion";
   const slider = (label) => `document.querySelector(${JSON.stringify(`input[type="range"][aria-label="${label}"]`)})`;
   const setLimit = (label, value) => setInputValue(slider(label), String(value));
+  const handle = (label) => `document.querySelector(${JSON.stringify(`[role="slider"][aria-label="${label}"]`)})`;
+  const calorieValue = (label) => `Number(${handle(label)}.getAttribute('aria-valuenow'))`;
+  const calorieRange = `[${calorieValue(caloriesMinLabel)}, ${calorieValue(caloriesMaxLabel)}]`;
+  const expectCalorieRange = (minimum, maximum, tolerance = 0) => waitFor(
+    `Math.abs(${calorieValue(caloriesMinLabel)} - ${minimum}) <= ${tolerance} &&
+      Math.abs(${calorieValue(caloriesMaxLabel)} - ${maximum}) <= ${tolerance}`,
+  );
   const expectRecipes = (expected) => waitFor(`JSON.stringify(${fixtures}) === ${JSON.stringify(JSON.stringify(expected.toSorted()))}`);
   const resetFilters = () => clickButton(".recipes-page", "Filter zurücksetzen");
   const toggleTag = (tag) => clickButton(".recipe-tag-options", tag);
 
-  for (const [label, firstLimit, secondLimit, thirdLimit] of [[durationLabel, 27, 28, 60], [cookingLabel, 17, 18, 30]]) {
+  async function dragCalories(start, end, fromHandle = null) {
+    const track = "document.querySelector('.recipe-calorie-track')";
+    await evaluate(`${track}.scrollIntoView({ block: 'center' })`);
+    const { left, trackWidth, centerY, centerX } = await evaluate(`(() => {
+      const bounds = ${track}.getBoundingClientRect();
+      const handleBounds = ${fromHandle ? `${handle(fromHandle)}.getBoundingClientRect()` : "null"};
+      return {
+        left: bounds.left, trackWidth: bounds.width, centerY: bounds.top + bounds.height / 2,
+        centerX: handleBounds ? handleBounds.left + handleBounds.width / 2 : null,
+      };
+    })()`);
+    const from = { x: centerX ?? left + start / 1000 * trackWidth, y: centerY };
+    const to = { x: left + end / 1000 * trackWidth, y: centerY };
+
+    if (width < 760) {
+      await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+      try {
+        await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+        await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [to] });
+        await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      } finally {
+        await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      }
+    } else {
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
+    }
+
+    return Math.ceil(1000 / trackWidth) + 1;
+  }
+
+  async function pressCalorieKey(label, key, shift = false) {
+    await evaluate(`${handle(label)}.focus({ preventScroll: true })`);
+    const keyCode = { Home: 36, End: 35, ArrowLeft: 37, ArrowRight: 39 }[key];
+    const details = { key, code: key, windowsVirtualKeyCode: keyCode, modifiers: shift ? 8 : 0 };
+    await send("Input.dispatchKeyEvent", { ...details, type: "rawKeyDown" });
+    await send("Input.dispatchKeyEvent", { ...details, type: "keyUp" });
+  }
+
+  async function setCalorieWithKeyboard(label, target) {
+    const current = await evaluate(calorieValue(label));
+    const change = target - current;
+    const key = change > 0 ? "ArrowRight" : "ArrowLeft";
+    for (let remaining = Math.abs(change); remaining > 0;) {
+      const changeByTen = remaining >= 10;
+      await pressCalorieKey(label, key, changeByTen);
+      remaining -= changeByTen ? 10 : 1;
+    }
+    await waitFor(`${calorieValue(label)} === ${target}`);
+  }
+
+  for (const [label, firstLimit, secondLimit, thirdLimit] of [[durationLabel, 27, 28, 60], [preparationLabel, 9, 10, 30]]) {
     const unlimited = await evaluate(`${slider(label)}.max`);
     assert.equal(await evaluate(`${slider(label)}.value`), unlimited);
     await setLimit(label, firstLimit);
@@ -475,14 +538,28 @@ async function assertRecipeDuplicationAndTimeFilter(foodId) {
     await expectRecipes(names);
   }
 
-  await setLimit(caloriesMaxLabel, 0);
+  assert.deepEqual(await evaluate(calorieRange), [0, 1000]);
+  assert.equal(await evaluate(`${handle(caloriesMinLabel)}.getAttribute('aria-valuemin')`), "0");
+  assert.equal(await evaluate(`${handle(caloriesMaxLabel)}.getAttribute('aria-valuemax')`), "1000");
+
+  await pressCalorieKey(caloriesMaxLabel, "Home");
+  await expectCalorieRange(0, 0);
   await expectRecipes([unknown.name, zero.name]);
-  // The portion has 90.45 kcal and appears as 90 in the card.
-  await setLimit(caloriesMaxLabel, 90);
-  await expectRecipes([source.name, unknown.name, zero.name]);
-  await setLimit(caloriesMinLabel, 90);
+  await pressCalorieKey(caloriesMaxLabel, "End");
+  await expectCalorieRange(0, 1000);
+  await expectRecipes([source.name, slower.name, unknown.name, zero.name]);
+
+  let tolerance = await dragCalories(145, 260);
+  await expectCalorieRange(145, 260, tolerance);
+  await expectRecipes([slower.name]);
+  tolerance = await dragCalories(420, 65);
+  await expectCalorieRange(65, 420, tolerance);
+  await expectRecipes([source.name, slower.name]);
+  tolerance = await dragCalories(null, 120, caloriesMaxLabel);
+  await expectCalorieRange(65, 120, tolerance);
   await expectRecipes([source.name]);
   await resetFilters();
+  await expectCalorieRange(0, 1000);
   await expectRecipes(names);
 
   await toggleTag("Pfannengerichte");
@@ -491,18 +568,29 @@ async function assertRecipeDuplicationAndTimeFilter(foodId) {
   await expectRecipes([source.name, zero.name]);
   assert.equal(await evaluate("document.querySelectorAll('.recipe-tag-options button[aria-pressed=true]').length"), 2);
   await setLimit(durationLabel, 28);
-  await setLimit(cookingLabel, 18);
+  await setLimit(preparationLabel, 10);
   await expectRecipes([source.name, zero.name]);
-  await setLimit(caloriesMinLabel, 90);
-  await setLimit(caloriesMaxLabel, 90);
+  await dragCalories(145, 65);
   await expectRecipes([source.name]);
+  // The portion has 90.45 kcal and appears as 90 in the card.
+  await setCalorieWithKeyboard(caloriesMaxLabel, 89);
+  await expectRecipes([]);
+  await pressCalorieKey(caloriesMaxLabel, "ArrowRight");
+  await setCalorieWithKeyboard(caloriesMinLabel, 90);
+  await expectCalorieRange(90, 90);
+  await expectRecipes([source.name]);
+  await pressCalorieKey(caloriesMinLabel, "ArrowRight");
+  await pressCalorieKey(caloriesMaxLabel, "ArrowLeft");
+  await expectCalorieRange(90, 90);
   await resetFilters();
   await expectRecipes(names);
   assert.equal(await evaluate("document.querySelectorAll('.recipe-tag-options button[aria-pressed=true]').length"), 0);
 
   const card = name => `Array.from(document.querySelectorAll('.recipe-card'))
     .find(card => card.querySelector('.recipe-title-with-emoji > span:last-child')?.textContent.trim() === ${JSON.stringify(name)})`;
-  assert.match(await evaluate(`(${card(source.name)}).querySelector('.recipe-card-meta').textContent`), /28\s*min/);
+  const sourceMeta = await evaluate(`(${card(source.name)}).querySelector('.recipe-card-meta').textContent`);
+  assert.match(sourceMeta, /10\s*min Vorbereitung/);
+  assert.match(sourceMeta, /28\s*min gesamt/);
   assert.doesNotMatch(await evaluate(`(${card(unknown.name)}).querySelector('.recipe-card-meta').textContent`), /\d+\s*min/);
   const duplicate = `(${card(source.name)})?.querySelector('button[title="Gericht duplizieren"]')`;
   await waitFor(`Boolean((${duplicate})?.getClientRects().length)`);
@@ -1257,8 +1345,8 @@ try {
     }
     await assertFoodPortionConversion(kilogram);
     console.log(`PASS ${width}px two-way food conversion: only the main conversion in master data, stock in kg, recipe calories per portion and live tracker grams`);
-    await assertRecipeDuplicationAndTimeFilter(food.id);
-    console.log(`PASS ${width}px recipes: combined time, calorie and tag filters reset, and copying preserves spice data`);
+    await assertRecipeDuplicationAndTimeFilter(food.id, width);
+    console.log(`PASS ${width}px recipes: preparation and total times, drag-selectable calorie range, combined filters and independent copies`);
   }
 } finally {
   await send("Page.navigate", { url: "about:blank" });

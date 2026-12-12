@@ -3567,8 +3567,7 @@ th {
   min-width: 0;
 }
 
-.recipe-filter-row label > span,
-.recipe-calorie-filter > legend {
+.recipe-filter-row label > span {
   color: var(--muted);
   font-size: 0.82rem;
   font-weight: 800;
@@ -3593,30 +3592,125 @@ th {
 }
 
 .recipe-filter-slider input[type="range"] {
+  appearance: none;
   min-height: 32px;
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
-  accent-color: var(--primary);
+  cursor: pointer;
 }
 
-.recipe-calorie-filter {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
+.recipe-filter-slider input::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.recipe-filter-slider input::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+.recipe-filter-slider input::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.recipe-filter-slider input::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
   border: 0;
+  border-radius: 50%;
+  background: var(--primary);
 }
 
-.recipe-calorie-filter > legend {
-  margin-bottom: 4px;
-  padding: 0;
+.recipe-calorie-range {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 800;
 }
 
-.recipe-calorie-ranges {
+.recipe-calorie-heading,
+.recipe-calorie-axis {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 6px;
+}
+
+.recipe-calorie-value {
+  color: var(--text-strong);
+}
+
+.recipe-calorie-axis {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.recipe-calorie-track {
+  position: relative;
+  height: 36px;
+  margin-inline: 18px;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.recipe-calorie-track::before,
+.recipe-calorie-fill {
+  position: absolute;
+  top: 50%;
+  height: 6px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.recipe-calorie-track::before {
+  inset-inline: 0;
+  background: var(--line);
+  content: "";
+}
+
+.recipe-calorie-fill {
+  background: var(--primary);
+}
+
+.recipe-calorie-thumb {
+  position: absolute;
+  top: 50%;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: ew-resize;
+}
+
+.recipe-calorie-thumb::before {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--primary);
+  border-radius: 50%;
+  background: var(--surface);
+  content: "";
+}
+
+.recipe-calorie-thumb:focus-visible {
+  z-index: 1;
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .recipe-filter-footer {

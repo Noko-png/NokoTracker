@@ -1,48 +1,44 @@
 import type { ReactNode } from "react";
+import { RecipeCalorieRange } from "./RecipeCalorieRange";
 
 export type RecipeFilterValues = {
   tags: string[];
   totalMinutes: number | null;
-  cookMinutes: number | null;
-  minCalories: number;
-  maxCalories: number | null;
+  prepMinutes: number | null;
+  calories: [number, number] | null;
 };
 
 type RecipeFiltersProps = {
   value: RecipeFilterValues;
   onChange: (value: RecipeFilterValues) => void;
-  bounds: { totalMinutes: number; cookMinutes: number; calories: number };
+  bounds: { totalMinutes: number; prepMinutes: number };
   tags: string[];
   onReset: () => void;
   sortControl: ReactNode;
 };
 
-function FilterSlider({ name, label = name, value, min = 0, max, unit, unlimited = false, onChange }: {
+function FilterSlider({ name, value, max, onChange }: {
   name: string;
-  label?: string;
   value: number | null;
-  min?: number;
   max: number;
-  unit: string;
-  unlimited?: boolean;
   onChange: (value: number | null) => void;
 }) {
-  const end = unlimited ? max + 1 : max;
-  const formatted = value === null ? "Beliebig" : `${value.toLocaleString("de-DE")} ${unit}`;
+  const end = Math.max(max, value ?? 0) + 1;
+  const formatted = value === null ? "Beliebig" : `${value.toLocaleString("de-DE")} min`;
   return (
     <label className="recipe-filter-slider">
       <span className="recipe-filter-slider-heading">
-        <span>{label}</span>
+        <span>{name}</span>
         <strong aria-hidden="true">{formatted}</strong>
       </span>
       <input
         aria-label={name}
         aria-valuetext={formatted}
-        min={min}
+        min={0}
         max={end}
         onChange={(event) => {
           const next = event.target.valueAsNumber;
-          onChange(unlimited && next === end ? null : next);
+          onChange(next === end ? null : next);
         }}
         type="range"
         value={value ?? end}
@@ -52,49 +48,25 @@ function FilterSlider({ name, label = name, value, min = 0, max, unit, unlimited
 }
 
 export function RecipeFilters({ value, onChange, bounds, tags, onReset, sortControl }: RecipeFiltersProps) {
-  const calorieMaximum = Math.max(bounds.calories, value.minCalories, value.maxCalories ?? 0);
   return (
     <div className="recipe-filter-row" role="group" aria-label="Gerichte filtern">
       <div className="recipe-filter-ranges">
         <FilterSlider
-          name="Max. Zubereitungsdauer"
-          value={value.totalMinutes}
-          max={Math.max(bounds.totalMinutes, value.totalMinutes ?? 0)}
-          unit="min"
-          unlimited
-          onChange={(totalMinutes) => onChange({ ...value, totalMinutes })}
+          name="Max. Vorbereitungszeit"
+          value={value.prepMinutes}
+          max={bounds.prepMinutes}
+          onChange={(prepMinutes) => onChange({ ...value, prepMinutes })}
         />
         <FilterSlider
-          name="Max. Garzeit"
-          value={value.cookMinutes}
-          max={Math.max(bounds.cookMinutes, value.cookMinutes ?? 0)}
-          unit="min"
-          unlimited
-          onChange={(cookMinutes) => onChange({ ...value, cookMinutes })}
+          name="Max. Gesamtdauer"
+          value={value.totalMinutes}
+          max={bounds.totalMinutes}
+          onChange={(totalMinutes) => onChange({ ...value, totalMinutes })}
         />
-        <fieldset className="recipe-calorie-filter">
-          <legend>Kalorien pro Portion</legend>
-          <div className="recipe-calorie-ranges">
-            <FilterSlider
-              name="Minimale Kalorien pro Portion"
-              label="Mindestens"
-              value={value.minCalories}
-              max={value.maxCalories ?? calorieMaximum}
-              unit="kcal"
-              onChange={(minCalories) => onChange({ ...value, minCalories: minCalories ?? 0 })}
-            />
-            <FilterSlider
-              name="Maximale Kalorien pro Portion"
-              label="Höchstens"
-              value={value.maxCalories}
-              min={value.minCalories}
-              max={calorieMaximum}
-              unit="kcal"
-              unlimited
-              onChange={(maxCalories) => onChange({ ...value, maxCalories })}
-            />
-          </div>
-        </fieldset>
+        <RecipeCalorieRange
+          value={value.calories}
+          onChange={(calories) => onChange({ ...value, calories })}
+        />
       </div>
       <div className="recipe-filter-footer">
         {tags.length > 0 && (

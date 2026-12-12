@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.67
+
+- Die Gerichteübersicht zeigt Vorbereitungszeit und Gesamtdauer getrennt an und bietet für beide einen Filter.
+- Der Kalorienbereich pro Portion lässt sich auf einer gemeinsamen Skala von 0 bis 1.000 kcal aufziehen und über zwei Griffe anpassen.
+
 ## 3.1.66
 
 - Rezepte unterstützen Gewürze als Freitext ohne Bestandsbuchung. Die Gewürze erscheinen beim Zubereiten und bleiben beim Duplizieren und beim Rezept-Export erhalten.
