@@ -75,6 +75,27 @@ test("stored quantities in the old direction still work when used by a direct co
   };
   assert.equal(foodGramsPerUnit(food, "Flasche", "Becher"), 125);
   assert.equal(foodGramsPerUnit(food, "Flasche", "Portion"), 250);
+  assert.equal(foodGramsPerUnit(food, "Flasche", "Portion", { massOnly: true }), null);
+});
+
+test("shopping weights require a mass unit or an explicit path to one", () => {
+  const massOnly = { massOnly: true };
+  const food = {
+    serving_size: 1000, serving_unit: "g",
+    conversions: [
+      { unit: "Portion", quantity: 0.07, target_unit: "kg" },
+      { unit: "Schale", quantity: 2, target_unit: "Portion" },
+      { unit: "Becher", quantity: 4 },
+      { unit: "Tasse", quantity: 200, target_unit: "ml" },
+    ],
+  };
+  assert.equal(unitQuantityToGrams(1, "Kilogramm", massOnly), 1000);
+  assert.equal(unitQuantityToGrams(1, "Liter", massOnly), null);
+  assert.equal(foodGramsPerUnit(food, "kg", "Schale", massOnly), 140);
+  assert.equal(foodGramsPerUnit(food, "kg", "Becher", massOnly), 250);
+  assert.equal(foodGramsPerUnit(food, "kg", "Tasse", massOnly), null);
+  assert.equal(foodGramsPerUnit(food, "kg", "serving", massOnly), null);
+  assert.equal(foodGramsPerUnit({ serving_size: 70, serving_unit: "g" }, "Portion", "Portion", massOnly), 70);
 });
 
 test("cycles and undefined targets are not resolved as food conversions", () => {

@@ -620,7 +620,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.67";
+const appVersion = "3.1.68";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -4491,6 +4491,7 @@ export default function App() {
             onCheckShopping={toggleShoppingItem}
             openShoppingList={openShoppingList}
             openTodos={openTodos}
+            productUnits={productUnits}
             todaysEvents={todaysEvents}
           />
         )}
@@ -4888,6 +4889,7 @@ function DashboardPage({
   onCheckShopping,
   openShoppingList,
   openTodos,
+  productUnits,
   todaysEvents,
 }: {
   nutrition: NutritionDay;
@@ -4896,6 +4898,7 @@ function DashboardPage({
   onCheckShopping: (item: ShoppingListItem) => Promise<unknown>;
   openShoppingList: ShoppingListItem[];
   openTodos: CalendarEvent[];
+  productUnits: ProductUnit[];
   todaysEvents: CalendarOccurrence[];
 }) {
   const pendingRef = useRef(new Set<string>());
@@ -5039,9 +5042,7 @@ function DashboardPage({
                   </button>
                   <button className="dashboard-list-link dashboard-item-link" type="button" onClick={() => onNavigate("shopping")}>
                     <strong>{item.name}</strong>
-                    <span>
-                      {formatFractionalQuantity(item.quantity)} {item.unit}
-                    </span>
+                    <ShoppingQuantity item={item} productUnits={productUnits} />
                   </button>
                 </div>
               ))
@@ -14410,6 +14411,40 @@ function NutritionPage({
   );
 }
 
+function formatShoppingWeight(
+  item: Pick<ShoppingListItem, "quantity" | "unit" | "food" | "inventory_item">,
+  productUnits: ProductUnit[],
+) {
+  const massOptions = { massOnly: true };
+  const unitWeight = unitQuantityToGrams(1, item.unit, massOptions);
+  if (unitWeight === 1) return null;
+
+  const stock = item.inventory_item;
+  const matchingStock = stock && normalizedUnitName(stock.unit) === normalizedUnitName(item.unit) ? stock : null;
+  const food = item.food ?? matchingStock;
+  const primaryUnit = item.food ? productUnitNameForFood(item.food, productUnits) : item.unit;
+  const weight = unitWeight ?? (food ? foodGramsPerUnit(food, primaryUnit, item.unit, massOptions) : null);
+  if (weight === null) return null;
+
+  const grams = normalizeFractionalQuantityValue(item.quantity * weight);
+  return Number.isFinite(grams) && grams > 0 ? `${formatFractionalQuantity(grams)} g` : null;
+}
+
+function ShoppingQuantity({ item, productUnits, showStore = false }: {
+  item: ShoppingListItem;
+  productUnits: ProductUnit[];
+  showStore?: boolean;
+}) {
+  const weight = formatShoppingWeight(item, productUnits);
+  return (
+    <span className="shopping-quantity">
+      <span>{formatFractionalQuantity(item.quantity)} {item.unit}</span>
+      {weight && <span className="shopping-gram-equivalent">· {weight}</span>}
+      {showStore && item.store && <span>· {item.store}</span>}
+    </span>
+  );
+}
+
 function ShoppingPage({
   foods,
   form,
@@ -14446,6 +14481,11 @@ function ShoppingPage({
   const selectedFoodUnit = selectedFood
     ? productUnitNameForFood(selectedFood, productUnits)
     : "";
+  const formWeight = formatShoppingWeight({
+    food: selectedFood,
+    quantity: toQuantityNumber(form.quantity),
+    unit: form.source === "food" ? selectedFoodUnit : form.unit,
+  }, productUnits);
   const checkedCount = items.filter((item) => item.is_checked).length;
 
   async function importToInventory(
@@ -14591,10 +14631,7 @@ function ShoppingPage({
                 </button>
                 <div>
                   <strong>{item.name}</strong>
-                  <span>
-                    {formatFractionalQuantity(item.quantity)} {item.unit}
-                    {item.store ? ` · ${item.store}` : ""}
-                  </span>
+                  <ShoppingQuantity item={item} productUnits={productUnits} showStore />
                 </div>
                 <button
                   className="icon-button"
@@ -14680,6 +14717,12 @@ function ShoppingPage({
             onChange={(quantity) => onFormChange({ ...form, quantity })}
             value={form.quantity}
           />
+          {formWeight && (
+            <div className="shopping-inventory-summary">
+              <span>Gesamtgewicht</span>
+              <strong>{formWeight}</strong>
+            </div>
+          )}
           {form.source === "text" && (
             <TextInput
               label="Einheit"

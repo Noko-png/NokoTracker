@@ -371,6 +371,37 @@ async function assertFoodPortionConversion(kilogram) {
   assert.equal(stock.unit, "kg");
   assert.equal(stock.quantity, 0.14);
 
+  const shoppingPortions = await request("/shopping-list", "POST", {
+    name: rice.name, food_id: rice.id, quantity: 2, unit: "Portion",
+  });
+  await request("/shopping-list", "POST", {
+    name: rice.name, food_id: rice.id, quantity: 250, unit: "g",
+  });
+  await request("/shopping-list", "POST", {
+    name: rice.name, food_id: rice.id, quantity: 4, unit: "Testlöffel",
+  });
+  const shoppingText = await request("/shopping-list", "POST", {
+    name: "Freie Portionsangabe", quantity: 2, unit: "Portion",
+  });
+  await click('[title="Einkaufsliste"]');
+  await clickButton(".topbar-actions", "Aktualisieren");
+  const shoppingRow = (name, amount) => `Array.from(document.querySelectorAll('.shopping-item'))
+    .find(row => row.querySelector('strong')?.textContent === ${JSON.stringify(name)}
+      && row.textContent.includes(${JSON.stringify(amount)}))`;
+  const convertedWeight = (amount) => `(${shoppingRow(rice.name, amount)})?.querySelector('.shopping-gram-equivalent')?.textContent`;
+  await waitFor(`${convertedWeight("2 Portion")}?.includes('140 g')`);
+  const increasePortions = `(${shoppingRow(rice.name, "2 Portion")})?.querySelector('[title="Menge erhoehen"]')`;
+  await evaluate(`(${increasePortions}).click()`);
+  await waitFor(`${convertedWeight("3 Portion")}?.includes('210 g')`);
+  const increased = (await request("/shopping-list")).find(item => item.id === shoppingPortions.id);
+  assert.equal(increased.quantity, 3);
+  assert.equal(increased.unit, "Portion");
+  for (const [name, amount] of [[rice.name, "250 g"], [rice.name, "4 Testlöffel"], [shoppingText.name, "2 Portion"]]) {
+    const row = `(${shoppingRow(name, amount)})`;
+    await waitFor(`Boolean(${row})`);
+    assert.equal(await evaluate(`Boolean(${row}.querySelector('.shopping-gram-equivalent'))`), false);
+  }
+
   await click('[title="Gerichte"]');
   await clickButton(".recipes-page .section-header", "Gericht erstellen");
   await click('[title="Zutat hinzufügen"]');
@@ -1344,7 +1375,7 @@ try {
       console.log("PASS mobile keyboard overlay: shopping and tracker suggestions stay above the keyboard without a viewport resize, including tap selection");
     }
     await assertFoodPortionConversion(kilogram);
-    console.log(`PASS ${width}px two-way food conversion: only the main conversion in master data, stock in kg, recipe calories per portion and live tracker grams`);
+    console.log(`PASS ${width}px two-way food conversion: main conversion in master data, stock in kg, shopping weights, recipe calories per portion and live tracker grams`);
     await assertRecipeDuplicationAndTimeFilter(food.id, width);
     console.log(`PASS ${width}px recipes: preparation and total times, drag-selectable calorie range, combined filters and independent copies`);
   }

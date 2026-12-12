@@ -25,18 +25,27 @@ type ProductUnitDefault = {
   default_conversion_unit?: string | null;
 };
 
-const gramFactors: Record<string, number> = {
+const massGramFactors: Record<string, number> = {
   g: 1, gram: 1, grams: 1, gramm: 1,
   kg: 1000, kilogram: 1000, kilograms: 1000, kilogramm: 1000,
   mg: 0.001, milligram: 0.001, milligrams: 0.001, milligramm: 0.001,
-  ml: 1, milliliter: 1, milliliters: 1,
-  l: 1000, liter: 1000, liters: 1000,
   oz: 28.3495, ounce: 28.3495, ounces: 28.3495,
   lb: 453.592, lbs: 453.592, pound: 453.592, pounds: 453.592,
 };
 
-export function unitQuantityToGrams(quantity: number, unit?: string | null): number | null {
-  const factor = gramFactors[(unit ?? "").trim().toLowerCase()];
+const volumeGramFactors: Record<string, number> = {
+  ml: 1, milliliter: 1, milliliters: 1,
+  l: 1000, liter: 1000, liters: 1000,
+};
+
+type WeightOptions = {
+  // Weight labels require a measured mass. Nutrition also accepts volume and implicit servings.
+  massOnly?: boolean;
+};
+
+export function unitQuantityToGrams(quantity: number, unit?: string | null, { massOnly = false }: WeightOptions = {}): number | null {
+  const name = (unit ?? "").trim().toLowerCase();
+  const factor = massGramFactors[name] ?? (massOnly ? undefined : volumeGramFactors[name]);
   return typeof factor === "number" ? quantity * factor : null;
 }
 
@@ -52,15 +61,18 @@ export function foodGramsPerUnit(
   food: { serving_size: number; serving_unit: string; conversions?: readonly FoodUnitConversion[] },
   primaryUnit: string,
   unit: string,
+  { massOnly = false }: WeightOptions = {},
 ): number | null {
   const primary = primaryUnit.trim().toLowerCase();
   const serving = food.serving_unit.trim().toLowerCase();
-  const servingGrams = unitQuantityToGrams(food.serving_size, serving) ?? food.serving_size;
+  const servingGrams = massOnly
+    ? unitQuantityToGrams(1, primary, { massOnly }) ?? unitQuantityToGrams(food.serving_size, serving, { massOnly }) ?? 0
+    : unitQuantityToGrams(food.serving_size, serving) ?? food.serving_size;
   const visited = new Set<string>();
 
   function resolve(name: string, allowServingAlias: boolean): number | null {
     const grams = unitQuantityToGrams(1, name);
-    if (grams !== null) return grams;
+    if (grams !== null) return massOnly ? unitQuantityToGrams(1, name, { massOnly }) : grams;
     if (!name || visited.has(name)) return null;
     visited.add(name);
 
@@ -78,8 +90,8 @@ export function foodGramsPerUnit(
     }
 
     if (name === primary) return servingGrams > 0 ? servingGrams : null;
-    if (name === serving) return 1;
-    if (allowServingAlias && servingAliases.has(name)) return servingGrams > 0 ? servingGrams : null;
+    if (!massOnly && name === serving) return 1;
+    if (!massOnly && allowServingAlias && servingAliases.has(name)) return servingGrams > 0 ? servingGrams : null;
     return null;
   }
 

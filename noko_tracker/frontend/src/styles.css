@@ -5956,6 +5956,18 @@ body:has(.nutrition-add-sheet) {
   font-size: 0.86rem;
 }
 
+.shopping-item .shopping-quantity,
+.dashboard-item-link .shopping-quantity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  white-space: normal;
+}
+
+.shopping-quantity > .shopping-gram-equivalent {
+  white-space: nowrap;
+}
+
 .shopping-inventory-summary {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

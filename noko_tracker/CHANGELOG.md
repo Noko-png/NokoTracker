@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.68
+
+- Die Einkaufsliste und ihre Dashboard-Vorschau zeigen zu Portionen und anderen Einheiten das Gesamtgewicht in Gramm, wenn eine Gewichtsumrechnung verfügbar ist.
+
 ## 3.1.67
 
 - Die Gerichteübersicht zeigt Vorbereitungszeit und Gesamtdauer getrennt an und bietet für beide einen Filter.
