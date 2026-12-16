@@ -620,7 +620,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.69";
+const appVersion = "3.1.70";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -3666,15 +3666,16 @@ export default function App() {
     setEditingCalendarEventId(null);
   }
 
-  async function removeCalendarOccurrence(occurrence: CalendarOccurrence) {
-    await runAction(() =>
-      excludeCalendarOccurrence(
+  function removeCalendarOccurrence(occurrence: CalendarOccurrence) {
+    const remove = () => isCalendarSeries(occurrence.event)
+      ? excludeCalendarOccurrence(
         occurrence.event.id,
         occurrence.event.ics_occurrence_start_utc ?? `${getLocalDate(occurrence.occurrenceStartAt)}T${formatTimeInput(
           occurrence.occurrenceStartAt,
         )}:00`,
-      ),
-    );
+      )
+      : deleteCalendarEvent(occurrence.event.id);
+    return occurrence.trainingPlanId ? changeTrainingSchedule(remove) : runAction(remove);
   }
 
   async function changeTrainingSchedule(action: () => Promise<unknown>) {
@@ -6852,6 +6853,8 @@ function CalendarPage({
   const timeGridRowOffset = 3;
   const selectedOccurrences = occurrencesByDate.get(selectedDate) ?? [];
   const selectedOccurrence = selectedOccurrences.find((item) => item.key === selectedOccurrenceKey);
+  const selectedOccurrenceIsSeries = selectedOccurrence && isCalendarSeries(selectedOccurrence.event);
+  const occurrenceEditLabel = selectedOccurrenceIsSeries ? "Serie bearbeiten" : "Eintrag bearbeiten";
   const editingEvent = events.find((entry) => entry.id === editingEventId);
   const selectedMonth = dateFromLocalValue(selectedDate).getMonth();
   const miniMonthDates = monthGridDates(selectedDate);
@@ -6932,7 +6935,7 @@ function CalendarPage({
   function selectOccurrence(occurrence: CalendarOccurrence) {
     onDateChange(occurrence.date);
     if (createPanel === "event" && editingEventId === null) return;
-    if (isCalendarSeries(occurrence.event)) {
+    if (occurrence.trainingPlanId || isCalendarSeries(occurrence.event)) {
       if (editingEventId !== null) onCancelEdit();
       setSelectedOccurrenceKey(occurrence.key);
       setCreatePanel("occurrence");
@@ -6970,6 +6973,25 @@ function CalendarPage({
     } finally {
       entrySubmitInFlight.current = false;
     }
+  }
+
+  function renderTrainingOccurrenceDeleteButton(occurrence: CalendarOccurrence, iconOnly = false) {
+    const loggedSeriesOccurrence = isCalendarSeries(occurrence.event) &&
+      isTrainingOccurrenceCompleted(occurrence, trainingSessions);
+    const label = "Nur diesen Termin löschen";
+    return (
+      <button
+        aria-label={label}
+        className={iconOnly ? "icon-button danger" : "button danger"}
+        disabled={loggedSeriesOccurrence || trainingScheduleBusy}
+        onClick={() => onDeleteOccurrence(occurrence)}
+        title={loggedSeriesOccurrence ? "Dieser Termin ist mit einem protokollierten Training verknüpft" : label}
+        type="button"
+      >
+        <X size={16} />
+        {!iconOnly && label}
+      </button>
+    );
   }
 
   function renderOccurrenceChip(occurrence: CalendarOccurrence) {
@@ -7744,7 +7766,7 @@ function CalendarPage({
                       <Pencil size={16} />
                     </button>}
                     {occurrence.event.is_ics && <span className="muted-line">ICS{occurrence.event.ics_is_series ? "-Serie" : "-Termin"}</span>}
-                    {isCalendarSeries(occurrence.event) && (
+                    {occurrence.trainingPlanId ? renderTrainingOccurrenceDeleteButton(occurrence, true) : isCalendarSeries(occurrence.event) && (
                       <button
                         className="icon-button danger"
                         onClick={() => onDeleteOccurrence(occurrence)}
@@ -7754,16 +7776,16 @@ function CalendarPage({
                         <X size={16} />
                       </button>
                     )}
-                    <button
-                      className="icon-button danger"
-                      onClick={() => requestCalendarDeletion(occurrence.event)}
-                      title={
-                        isCalendarSeries(occurrence.event) ? "Serie löschen" : "Eintrag löschen"
-                      }
-                      type="button"
-                    >
-                      <Trash2 size={16} />
-                    </button>
+                    {(isCalendarSeries(occurrence.event) || !occurrence.trainingPlanId) && (
+                      <button
+                        className="icon-button danger"
+                        onClick={() => requestCalendarDeletion(occurrence.event)}
+                        title={isCalendarSeries(occurrence.event) ? "Serie löschen" : "Eintrag löschen"}
+                        type="button"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
                   </div>
                 </article>
               ))
@@ -7851,7 +7873,7 @@ function CalendarPage({
             )}
           >
             <p className="muted-line">{formatDate(selectedOccurrence.date)} · {formatOccurrenceTime(selectedOccurrence)}</p>
-            <div className="form-actions">
+            <div className="form-actions calendar-occurrence-actions">
               {getSuppressingGroup(selectedOccurrence) && (
                 <button className="button primary" onClick={() => openSuppressionDraft(selectedOccurrence)}
                   title="Verdrängenden Termin anlegen" type="button">
@@ -7861,16 +7883,19 @@ function CalendarPage({
               )}
               {!selectedOccurrence.event.is_ics && (
                 <button className="button secondary" onClick={() => onEdit(selectedOccurrence.event)}
-                  title="Serie bearbeiten" type="button">
+                  title={occurrenceEditLabel} type="button">
                   <Pencil size={16} />
-                  Serie bearbeiten
+                  {occurrenceEditLabel}
                 </button>
               )}
-              <button className="button danger" onClick={() => requestCalendarDeletion(selectedOccurrence.event)}
-                title="Serie löschen" type="button">
-                <Trash2 size={16} />
-                Serie löschen
-              </button>
+              {selectedOccurrence.trainingPlanId && renderTrainingOccurrenceDeleteButton(selectedOccurrence)}
+              {selectedOccurrenceIsSeries && (
+                <button className="button danger" onClick={() => requestCalendarDeletion(selectedOccurrence.event)}
+                  title="Serie löschen" type="button">
+                  <Trash2 size={16} />
+                  Serie löschen
+                </button>
+              )}
             </div>
           </Panel>
         )}

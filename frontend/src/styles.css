@@ -6696,6 +6696,14 @@ body:has(.nutrition-add-sheet) {
   align-content: start;
 }
 
+.calendar-occurrence-actions {
+  flex-wrap: wrap;
+}
+
+.calendar-occurrence-actions .button {
+  flex-basis: 145px;
+}
+
 .calendar-group-list {
   margin-bottom: 0;
 }

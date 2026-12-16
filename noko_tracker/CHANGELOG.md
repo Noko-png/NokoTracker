@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.70
+
+- Im Kalender lassen sich geplante Trainingstermine einzeln aus ihrer Detailansicht löschen. Die übrigen Termine behalten ihre Reihenfolge und ihre Zuordnung zum Trainingsplan.
+
 ## 3.1.69
 
 - Fehlen beim Zubereiten referenzierte Gerichte, setzt NokoTracker deren fehlende Einzelzutaten auf die Einkaufsliste. Vorhandene Portionen und Zutaten werden angerechnet.

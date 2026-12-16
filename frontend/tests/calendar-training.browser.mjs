@@ -566,6 +566,48 @@ try {
     assert.equal(mutations.filter((item) => item.url.endsWith("/skip") && item.method === "POST").length, 3);
     assert.equal(mutations.filter((item) => item.url.includes("/shifts/") && item.method === "DELETE").length, 3);
 
+    const trainingEntry = ".time-grid-entry.event";
+    const deleteOccurrenceLabel = "Nur diesen Termin löschen";
+    const deleteOccurrenceButton = `Array.from(document.querySelectorAll('.calendar-sidebar button'))
+      .find(button => button.textContent.trim() === ${JSON.stringify(deleteOccurrenceLabel)})`;
+    await click(trainingEntry);
+    await waitFor(`(${deleteOccurrenceButton})?.disabled === true`);
+
+    await click(".calendar-nav button[title='Naechster Zeitraum']");
+    await click(".calendar-nav button[title='Naechster Zeitraum']");
+    await click(trainingEntry);
+    assert.equal(await evaluate("document.querySelector('.selected-day .training-plan-label').textContent"), planA.name);
+    const pendingMutations = mutations.length;
+    await clickText(".calendar-sidebar", deleteOccurrenceLabel);
+    await waitFor(`!document.querySelector('${trainingEntry}') && !document.querySelector('.selected-day .training-plan-label')`);
+    const removedStart = `${dateAfter(4)}T18:00:00`;
+    assert.deepEqual(mutations.slice(pendingMutations).map(({ method, url, body }) => [method, new URL(url).pathname, body]), [
+      ["POST", `/calendar/events/${event.id}/exclusions`, { occurrence_start_at: removedStart }],
+    ]);
+    const afterDeletion = await request(`/calendar/events/${event.id}`);
+    assert.deepEqual(afterDeletion.exclusions.map(({ occurrence_start_at }) => occurrence_start_at), [removedStart]);
+    assert.deepEqual(afterDeletion.shifts, shifted.shifts);
+    assert.equal(afterDeletion.occurrences_deleted_from, null);
+    assert.deepEqual(await request("/training/sessions"), sessions);
+
+    await click(".calendar-nav button[title='Naechster Zeitraum']");
+    await waitFor(`document.querySelector('.selected-day .training-plan-label')?.textContent === ${JSON.stringify(planB.name)}`);
+
+    const standaloneTraining = await request("/calendar/events", "POST", {
+      title: "Einzeltraining", user_id: 1, training_plan_id: planA.id,
+      start_at: `${dateAfter(6)}T18:00:00`, end_at: `${dateAfter(6)}T19:00:00`,
+    });
+    await clickText(".topbar-actions", "Aktualisieren");
+    await click(".calendar-nav button[title='Naechster Zeitraum']");
+    await click(trainingEntry);
+    await clickText(".calendar-sidebar", deleteOccurrenceLabel);
+    await waitFor(`!document.querySelector('${trainingEntry}')`);
+    assert.deepEqual((await request("/calendar/events")).map(({ id }) => id), [event.id]);
+    assert.ok(mutations.some(({ method, url }) => method === "DELETE" && url.endsWith(`/calendar/events/${standaloneTraining.id}`)));
+
+    await clickText(".nav-list", "Training");
+    await scheduleIsReady([[1, planA], [5, planB], [7, planA], [8, planB]]);
+
     for (const offset of [-21, -7, -300, -14, -3, -35]) {
       const exerciseId = planA.exercises[0].id;
       await request("/training/sessions", "POST", {
@@ -680,7 +722,7 @@ try {
     assert.equal((await request("/training/sessions")).length, 6);
     await exerciseCatalogIsShared([planA, planB]);
     assert.deepEqual(browserErrors, []);
-    console.log("PASS " + width + "px: calendar training, plan-specific default set counts, draft preservation, catalog substitutions and history");
+    console.log("PASS " + width + "px: calendar training, individual occurrence deletion, plan-specific default set counts, draft preservation, catalog substitutions and history");
     await send("Page.navigate", { url: "about:blank" });
   }
 } finally {
