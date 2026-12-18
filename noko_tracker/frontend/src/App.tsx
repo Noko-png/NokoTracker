@@ -620,7 +620,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.70";
+const appVersion = "3.1.71";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -1983,6 +1983,7 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState(getLocalDate());
   const [calendarDate, setCalendarDate] = useState(getLocalDate());
   const [calendarView, setCalendarView] = useState<CalendarView>("month");
+  const [initialCalendarOccurrenceKey, setInitialCalendarOccurrenceKey] = useState<string | null>(null);
   const [hiddenCalendarGroupIds, setHiddenCalendarGroupIds] = useState<number[]>([]);
   const [userId, setUserId] = useState(getStoredUserId);
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -3655,10 +3656,23 @@ export default function App() {
     }
   }
 
+  function openDashboardOccurrence(occurrence: CalendarOccurrence) {
+    if (occurrence.trainingPlanId) {
+      startScheduledTraining(occurrence);
+      return;
+    }
+
+    setCalendarDate(occurrence.date);
+    setCalendarForm(createCalendarForm(occurrence.date));
+    setEditingCalendarEventId(null);
+    cancelEditingCalendarGroup();
+    navigateToPage("calendar", occurrence.key);
+  }
+
   function startEditingCalendarEntry(event: CalendarEvent) {
     setCalendarForm(createCalendarFormFromEvent(event));
     setEditingCalendarEventId(event.id);
-    setActivePage("calendar");
+    navigateToPage("calendar");
   }
 
   function cancelEditingCalendarEntry() {
@@ -3713,22 +3727,31 @@ export default function App() {
       start_time: "18:00",
       end_time: "19:00",
     });
-    setActivePage("calendar");
+    navigateToPage("calendar");
   }
 
   function startScheduledTraining(occurrence: CalendarOccurrence) {
+    navigateToPage("training");
+    if (isTrainingOccurrenceCompleted(occurrence, trainingSessions)) return;
+
     const plan = trainingPlans.find((item) => item.id === occurrence.trainingPlanId);
     if (!plan) {
       setApiError("Der verknüpfte Trainingsplan ist für dieses Profil nicht verfügbar.");
       return;
     }
-    setTrainingSessionForm({
-      ...createTrainingSessionFormForPlan(plan),
-      date: occurrence.date,
-      calendar_event_id: occurrence.event.id,
-      calendar_occurrence_start_at: `${getLocalDate(occurrence.occurrenceStartAt)}T${formatTimeInput(occurrence.occurrenceStartAt)}:00`,
+    const start = occurrence.occurrenceStartAt;
+    const occurrenceStartAt = `${getLocalDate(start)}T${formatTimeInput(start)}:00`;
+    setTrainingSessionForm((form) => {
+      if (form.calendar_event_id === occurrence.event.id && form.calendar_occurrence_start_at === occurrenceStartAt) {
+        return form;
+      }
+      return {
+        ...createTrainingSessionFormForPlan(plan),
+        date: occurrence.date,
+        calendar_event_id: occurrence.event.id,
+        calendar_occurrence_start_at: occurrenceStartAt,
+      };
     });
-    setActivePage("training");
   }
 
   function removeCalendarSeries(event: CalendarEvent, scope: CalendarDeletionScope) {
@@ -4275,7 +4298,8 @@ export default function App() {
     setMobileMenuOpen(false);
   }
 
-  function navigateToPage(page: Page) {
+  function navigateToPage(page: Page, occurrenceKey: string | null = null) {
+    setInitialCalendarOccurrenceKey(occurrenceKey);
     setActivePage(page);
     setMobileMenuOpen(false);
   }
@@ -4488,6 +4512,7 @@ export default function App() {
           <DashboardPage
             nutrition={nutrition}
             onNavigate={navigateToPage}
+            onOpenOccurrence={openDashboardOccurrence}
             onToggleTodo={toggleTodo}
             onCheckShopping={toggleShoppingItem}
             openShoppingList={openShoppingList}
@@ -4524,6 +4549,7 @@ export default function App() {
             groups={calendarGroups}
             groupForm={calendarGroupForm}
             hiddenGroupIds={hiddenCalendarGroupIds}
+            initialOccurrenceKey={initialCalendarOccurrenceKey}
             editingGroupId={editingCalendarGroupId}
             editingEventId={editingCalendarEventId}
             form={calendarForm}
@@ -4886,6 +4912,7 @@ export default function App() {
 function DashboardPage({
   nutrition,
   onNavigate,
+  onOpenOccurrence,
   onToggleTodo,
   onCheckShopping,
   openShoppingList,
@@ -4895,6 +4922,7 @@ function DashboardPage({
 }: {
   nutrition: NutritionDay;
   onNavigate: (page: Page) => void;
+  onOpenOccurrence: (occurrence: CalendarOccurrence) => void;
   onToggleTodo: (todo: CalendarEvent) => Promise<unknown>;
   onCheckShopping: (item: ShoppingListItem) => Promise<unknown>;
   openShoppingList: ShoppingListItem[];
@@ -4980,10 +5008,10 @@ function DashboardPage({
                 <button
                   className="list-row dashboard-list-link"
                   key={occurrence.key}
-                  onClick={() => onNavigate("calendar")}
+                  onClick={() => onOpenOccurrence(occurrence)}
                   type="button"
                 >
-                  <CalendarDays size={18} />
+                  {occurrence.trainingPlanId ? <Dumbbell size={18} /> : <CalendarDays size={18} />}
                   <div>
                     <strong>{formatOccurrenceTitle(occurrence)}</strong>
                     <span>{formatOccurrenceTime(occurrence)}</span>
@@ -6717,6 +6745,7 @@ function CalendarPage({
   groups,
   groupForm,
   hiddenGroupIds,
+  initialOccurrenceKey,
   editingGroupId,
   editingEventId,
   form,
@@ -6755,6 +6784,7 @@ function CalendarPage({
   groups: CalendarGroup[];
   groupForm: CalendarGroupForm;
   hiddenGroupIds: number[];
+  initialOccurrenceKey: string | null;
   editingGroupId: number | null;
   editingEventId: number | null;
   form: CalendarForm;
@@ -6794,9 +6824,9 @@ function CalendarPage({
     () => setCreateMenuOpen(false),
   );
   const [createPanel, setCreatePanel] = useState<"event" | "group" | "occurrence" | null>(
-    form.recurrence_frequency === "cycle" ? "event" : null,
+    initialOccurrenceKey ? "occurrence" : form.recurrence_frequency === "cycle" ? "event" : null,
   );
-  const [selectedOccurrenceKey, setSelectedOccurrenceKey] = useState<string | null>(null);
+  const [selectedOccurrenceKey, setSelectedOccurrenceKey] = useState(initialOccurrenceKey);
   const [calendarGroupsOpen, setCalendarGroupsOpen] = useState(false);
   const [seriesToDelete, setSeriesToDelete] = useState<CalendarEvent | null>(null);
 
@@ -6837,7 +6867,8 @@ function CalendarPage({
       .filter((group) => group.hide_from_dashboard_and_month)
       .map((group) => group.id),
   );
-  const occurrences = getCalendarOccurrences(events, gridStart, gridEnd, groups).filter(
+  const allOccurrences = getCalendarOccurrences(events, gridStart, gridEnd, groups);
+  const occurrences = allOccurrences.filter(
     ({ event }) =>
       (!event.group_id || !hiddenGroupIds.includes(event.group_id)) &&
       (view !== "month" ||
@@ -6852,9 +6883,10 @@ function CalendarPage({
   }
   const timeGridRowOffset = 3;
   const selectedOccurrences = occurrencesByDate.get(selectedDate) ?? [];
-  const selectedOccurrence = selectedOccurrences.find((item) => item.key === selectedOccurrenceKey);
+  const selectedOccurrence = allOccurrences.find(({ key, date }) => key === selectedOccurrenceKey && date === selectedDate);
   const selectedOccurrenceIsSeries = selectedOccurrence && isCalendarSeries(selectedOccurrence.event);
   const occurrenceEditLabel = selectedOccurrenceIsSeries ? "Serie bearbeiten" : "Eintrag bearbeiten";
+  const occurrenceDeleteLabel = selectedOccurrenceIsSeries ? "Serie löschen" : "Eintrag löschen";
   const editingEvent = events.find((entry) => entry.id === editingEventId);
   const selectedMonth = dateFromLocalValue(selectedDate).getMonth();
   const miniMonthDates = monthGridDates(selectedDate);
@@ -7873,6 +7905,8 @@ function CalendarPage({
             )}
           >
             <p className="muted-line">{formatDate(selectedOccurrence.date)} · {formatOccurrenceTime(selectedOccurrence)}</p>
+            {selectedOccurrence.event.location && <p className="muted-line">{selectedOccurrence.event.location}</p>}
+            {selectedOccurrence.event.description && <p>{selectedOccurrence.event.description}</p>}
             <div className="form-actions calendar-occurrence-actions">
               {getSuppressingGroup(selectedOccurrence) && (
                 <button className="button primary" onClick={() => openSuppressionDraft(selectedOccurrence)}
@@ -7889,11 +7923,11 @@ function CalendarPage({
                 </button>
               )}
               {selectedOccurrence.trainingPlanId && renderTrainingOccurrenceDeleteButton(selectedOccurrence)}
-              {selectedOccurrenceIsSeries && (
+              {(selectedOccurrenceIsSeries || !selectedOccurrence.trainingPlanId) && (
                 <button className="button danger" onClick={() => requestCalendarDeletion(selectedOccurrence.event)}
-                  title="Serie löschen" type="button">
+                  title={occurrenceDeleteLabel} type="button">
                   <Trash2 size={16} />
-                  Serie löschen
+                  {occurrenceDeleteLabel}
                 </button>
               )}
             </div>

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { addDays, getLocalDate } from "../src/calendar.ts";
 
 const api = process.env.DASHBOARD_TEST_API_URL ?? "http://127.0.0.1:8019";
 const frontend = process.env.DASHBOARD_TEST_FRONTEND_URL ?? "http://127.0.0.1:5179";
 const cdp = process.env.DASHBOARD_TEST_CDP_URL ?? "http://127.0.0.1:9239";
+process.env.TZ = "Europe/Berlin";
 async function request(path, method = "GET", body) {
   const response = await fetch(`${api}${path}`, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   assert.ok(response.ok, await response.clone().text());
@@ -54,17 +56,55 @@ async function waitFor(expression) {
   throw new Error(`Not ready: ${expression}\n${await evaluate("document.body.innerText.slice(-2000)")}`);
 }
 async function click(selector) { await waitFor(`Boolean(document.querySelector(${JSON.stringify(selector)}))`); await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`); }
+
+async function openDashboardEvent(title) {
+  await click('[title="Dashboard"]');
+  const row = `Array.from(document.querySelectorAll('button.dashboard-list-link')).find(button =>
+    button.querySelector('strong')?.textContent === ${JSON.stringify(title)})`;
+  await waitFor(`Boolean(${row})`);
+  await evaluate(`(${row}).click()`);
+}
+
 const todoButton = '.dashboard-check-row [title="ToDo erledigen"]';
 const shoppingButton = '.dashboard-check-row [title="Einkaufsartikel abhaken"]';
 
 try {
   await send("Page.enable");
   await send("Runtime.enable");
+  await send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Berlin" });
   await send("Fetch.enable", { patterns: [{ urlPattern: "http://127.0.0.1:8000/*" }] });
   for (const width of [390, 1440]) {
     assert.equal((await request("/__calendar_test__/reset", "POST")).fixture, "calendar-create-memory");
     const todo = await request("/calendar/events", "POST", { title: "Dashboard ToDo", description: "Aufgabe direkt abhaken", entry_type: "task", start_at: "2026-11-19T00:00:00", user_id: 1 });
     const shopping = await request("/shopping-list", "POST", { name: "Dashboard Milch", quantity: 2, unit: "l" });
+    const now = new Date();
+    const today = getLocalDate(now);
+    const yesterday = getLocalDate(addDays(now, -1));
+    const dateLabel = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium" }).format(now);
+    const singleEvent = await request("/calendar/events", "POST", {
+      title: "Dashboard Einzeltermin", description: "Unterlagen mitbringen", location: "Besprechungsraum",
+      start_at: `${today}T09:00:00`, end_at: `${today}T09:30:00`, user_id: 1,
+    });
+    const recurringEvent = await request("/calendar/events", "POST", {
+      title: "Dashboard Terminserie", description: "Aktuellen Entwurf mitbringen", location: "Werkstatt",
+      start_at: `${yesterday}T12:00:00`, end_at: `${yesterday}T12:30:00`, recurrence_frequency: "daily", user_id: 1,
+    });
+    const plan = await request("/training/plans", "POST", {
+      name: "Kraftplan", user_id: 1, exercises: [{ name: "Kniebeuge", position: 0 }],
+    });
+    const plannedTraining = await request("/calendar/events", "POST", {
+      title: "Geplantes Dashboard Training", start_at: `${today}T18:00:00`, end_at: `${today}T19:00:00`,
+      training_plan_id: plan.id, user_id: 1,
+    });
+    const completedTraining = await request("/calendar/events", "POST", {
+      title: "Erledigtes Dashboard Training", start_at: `${today}T08:00:00`, end_at: `${today}T09:00:00`,
+      training_plan_id: plan.id, user_id: 1,
+    });
+    await request("/training/sessions", "POST", {
+      trained_at: `${today}T08:00:00`, plan_id: plan.id, user_id: 1,
+      calendar_event_id: completedTraining.id, calendar_occurrence_start_at: `${today}T08:00:00`,
+      sets: [{ exercise_id: plan.exercises[0].id, weight_kg: 50, reps: 8 }],
+    });
     writes.length = 0;
     await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 760 });
     await send("Page.navigate", { url: frontend });
@@ -72,6 +112,34 @@ try {
     await click('[title="Dashboard"]');
     await waitFor(`Boolean(document.querySelector(${JSON.stringify(todoButton)})) && Boolean(document.querySelector(${JSON.stringify(shoppingButton)})) && !document.querySelector('.loading-bar')`);
     assert.equal(await evaluate("document.querySelectorAll('.dashboard-check-row button button').length"), 0);
+
+    await click('[title="Kalender"]');
+    await click(".calendar-nav button[title='Vorheriger Zeitraum']");
+    await waitFor(`document.querySelector('.selected-day .eyebrow')?.textContent !== ${JSON.stringify(dateLabel)}`);
+    for (const [event, time] of [[singleEvent, "09:00 - 09:30"], [recurringEvent, "12:00 - 12:30"]]) {
+      await openDashboardEvent(event.title);
+      await waitFor(`document.querySelector('.calendar-sidebar .panel h2')?.textContent === ${JSON.stringify(event.title)}`);
+      assert.equal(await evaluate("document.querySelector('.topbar h1').textContent"), "Kalender");
+      assert.equal(await evaluate("document.querySelector('.selected-day .eyebrow').textContent"), dateLabel);
+      const details = await evaluate("document.querySelector('.calendar-sidebar .panel').textContent");
+      for (const value of [dateLabel, time, event.description, event.location]) {
+        assert.ok(details.includes(value), `Termindetails für ${event.title} enthalten ${value}`);
+      }
+    }
+
+    await openDashboardEvent(completedTraining.title);
+    await waitFor("document.querySelector('.topbar h1')?.textContent === 'Training' && Boolean(document.querySelector('.training-session-form'))");
+    assert.equal(await evaluate("Boolean(document.querySelector('.training-calendar-link'))"), false);
+    await openDashboardEvent(plannedTraining.title);
+    await waitFor("document.querySelector('.topbar h1')?.textContent === 'Training' && Boolean(document.querySelector('.training-calendar-link'))");
+    assert.equal(await evaluate("document.querySelector('.training-session-form select').value"), String(plan.id));
+    assert.equal(await evaluate("document.querySelector('.training-session-form input[type=date]').value"), today);
+    assert.equal(await evaluate("document.querySelector('.training-set-title strong').textContent"), plan.exercises[0].name);
+    assert.equal((await request("/training/sessions")).length, 1, "Opening dashboard events does not create a training log");
+    assert.equal(writes.length, 0, "Opening dashboard events does not update calendar or checklist items");
+    await click(".training-calendar-link button");
+    await waitFor("!document.querySelector('.training-calendar-link')");
+    await click('[title="Dashboard"]');
 
     for (const [selector, kind] of [[todoButton, "todo"], [shoppingButton, "shopping"]]) {
       rejectNext = true;
@@ -126,7 +194,7 @@ try {
     await waitFor(`!document.querySelector(${JSON.stringify(shoppingButton)})`);
     await send("Page.reload");
     await waitFor("document.querySelector('.dashboard-clean-page')?.textContent.includes('Keine offenen ToDos') && document.querySelector('.dashboard-clean-page')?.textContent.includes('Keine offenen Artikel')");
-    console.log(`PASS ${width}px dashboard: todo/shopping completion persists, failed saves can retry, duplicate clicks are blocked, list pages stay synchronized and text navigation remains available`);
+    console.log(`PASS ${width}px dashboard: event details, scheduled training, persistent todo/shopping completion, retry and list navigation`);
     if (width < 760) {
       await click('[title="Kalorientracker"]');
       await waitFor("Boolean(document.querySelector('.nutrition-log-shell'))");

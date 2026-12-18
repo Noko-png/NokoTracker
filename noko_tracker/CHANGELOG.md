@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.71
+
+- Termine im Dashboard öffnen den ausgewählten Kalendereintrag. Trainingstermine öffnen direkt das Trainingsmenü, bei geplanten Einheiten mit dem passenden Plan und Datum.
+
 ## 3.1.70
 
 - Im Kalender lassen sich geplante Trainingstermine einzeln aus ihrer Detailansicht löschen. Die übrigen Termine behalten ihre Reihenfolge und ihre Zuordnung zum Trainingsplan.
