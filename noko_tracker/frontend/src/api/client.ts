@@ -376,9 +376,13 @@ export type RecipeShoppingListMissingIngredient = {
 export type RecipeShoppingListSyncResult = {
   recipe_id: number;
   recipe_name: string;
+  mode: RecipeShoppingListMode;
+  items: RecipeShoppingListMissingIngredient[];
   missing: RecipeShoppingListMissingIngredient[];
   requires_subrecipe_preparation?: boolean;
 };
+
+export type RecipeShoppingListMode = "missing" | "all";
 
 export type RecipePrepareConsumedIngredient = {
   food_id: number;
@@ -1136,11 +1140,12 @@ export function getRecipeNutrition(recipeId: number) {
   return request<RecipeNutrition>(`/nutrition/recipes/${recipeId}`);
 }
 
-export function syncRecipeShoppingList(recipeId: number) {
+export function syncRecipeShoppingList(recipeId: number, mode: RecipeShoppingListMode = "missing") {
   return request<RecipeShoppingListSyncResult>(
     `/recipes/${recipeId}/sync-shopping-list`,
     {
       method: "POST",
+      body: { mode },
     },
   );
 }

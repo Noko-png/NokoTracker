@@ -1412,6 +1412,13 @@ class ShoppingListInventoryImportResult(BaseModel):
     message: str
 
 
+RecipeShoppingListMode = Literal["missing", "all"]
+
+
+class RecipeShoppingListSyncRequest(BaseModel):
+    mode: RecipeShoppingListMode = "missing"
+
+
 class RecipeShoppingListMissingIngredient(BaseModel):
     food_id: int
     name: str
@@ -1426,8 +1433,10 @@ class RecipeShoppingListMissingIngredient(BaseModel):
 class RecipeShoppingListSyncRead(BaseModel):
     recipe_id: int
     recipe_name: str
+    mode: RecipeShoppingListMode
     requires_subrecipe_preparation: bool = False
     missing: list[RecipeShoppingListMissingIngredient]
+    items: list[RecipeShoppingListMissingIngredient]
 
 
 class RecipePrepareRequest(BaseModel):

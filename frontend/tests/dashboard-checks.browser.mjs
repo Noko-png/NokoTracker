@@ -65,6 +65,99 @@ async function openDashboardEvent(title) {
   await evaluate(`(${row}).click()`);
 }
 
+async function checkNutritionScanner() {
+  const scannerButton = ".nutrition-barcode-pill";
+  const sheet = ".nutrition-add-sheet";
+  const previewVideo = ".nutrition-scanner-preview > video";
+  const manualForm = ".nutrition-scanner-form";
+  const closeSheet = `${sheet} [aria-label="Menü schließen"]`;
+
+  assert.ok(await evaluate(`(() => {
+    const button = document.querySelector("${scannerButton}").getBoundingClientRect();
+    const icon = document.querySelector("${scannerButton} svg").getBoundingClientRect();
+    return Math.abs(button.left + button.width / 2 - icon.left - icon.width / 2) <= 1
+      && Math.abs(button.top + button.height / 2 - icon.top - icon.height / 2) <= 1;
+  })()`), "The scan icon is centered in its mobile button");
+
+  await evaluate(`(() => {
+    const camera = { requests: 0, mode: "live", streams: [], resolvePending: null, code: null };
+    window.nokoTestCamera = camera;
+
+    function createStream() {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 480;
+      const stream = canvas.captureStream();
+      const context = canvas.getContext("2d");
+      requestAnimationFrame(() => context.fillRect(0, 0, canvas.width, canvas.height));
+      camera.streams.push(stream);
+      return stream;
+    }
+
+    navigator.mediaDevices.getUserMedia = async () => {
+      camera.requests += 1;
+      if (camera.mode === "blocked") throw new DOMException("Test camera denied", "NotAllowedError");
+      if (camera.mode === "pending") {
+        return new Promise(resolve => { camera.resolvePending = () => resolve(createStream()); });
+      }
+      return createStream();
+    };
+
+    window.BarcodeDetector = class {
+      static async getSupportedFormats() { return ["ean_13", "ean_8", "upc_a", "upc_e"]; }
+      async detect() {
+        const code = camera.code;
+        camera.code = null;
+        return code ? [{ rawValue: code }] : [];
+      }
+    };
+  })()`);
+
+  await click(scannerButton);
+  await waitFor(`document.querySelector("${previewVideo}")?.readyState >= 2
+    && Boolean(document.querySelector(".nutrition-scanner-reticle"))`);
+  assert.ok(await evaluate(`(() => {
+    const video = document.querySelector("${previewVideo}");
+    const preview = video.parentElement.getBoundingClientRect();
+    return video.muted && video.playsInline && !video.controls && !video.paused
+      && preview.height >= window.innerHeight * 0.45
+      && document.querySelector(".nutrition-scanner-reticle").getBoundingClientRect().width > 0
+      && !document.querySelector("${sheet} .nutrition-sheet-search");
+  })()`), "The scanner opens straight into a large inline preview with a reticle");
+  assert.equal(await evaluate("window.nokoTestCamera.requests"), 1);
+  await click(`${sheet} [aria-label="Zur Lebensmittelsuche"]`);
+  await waitFor(`Boolean(document.querySelector("${sheet} .nutrition-sheet-search"))`);
+  await waitFor("window.nokoTestCamera.streams[0].getVideoTracks()[0].readyState === 'ended'");
+  await click(closeSheet);
+
+  await evaluate('window.nokoTestCamera.mode = "pending"');
+  await click(scannerButton);
+  await waitFor("Boolean(window.nokoTestCamera.resolvePending)");
+  await click(closeSheet);
+  await evaluate("window.nokoTestCamera.resolvePending()");
+  await waitFor("window.nokoTestCamera.streams[1]?.getVideoTracks()[0].readyState === 'ended'");
+  assert.equal(await evaluate(`Boolean(document.querySelector("${sheet}"))`), false);
+
+  await evaluate('window.nokoTestCamera.mode = "blocked"');
+  await click(scannerButton);
+  await waitFor(`Boolean(document.querySelector("${manualForm} input"))`);
+  assert.equal(await evaluate("window.nokoTestCamera.requests"), 3);
+  await evaluate(`(() => {
+    const input = document.querySelector("${manualForm} input");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "0012345678905");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await click(`${manualForm} button[type="submit"]`);
+  await waitFor("document.querySelector('.nutrition-detail-panel')?.textContent.includes('EAN Testdrink')");
+  await click(closeSheet);
+
+  await evaluate(`Object.assign(window.nokoTestCamera, { mode: "live", code: "0012345678905" })`);
+  await click(scannerButton);
+  await waitFor("document.querySelector('.nutrition-detail-panel')?.textContent.includes('EAN Testdrink')");
+  await waitFor("window.nokoTestCamera.streams[2]?.getVideoTracks()[0].readyState === 'ended'");
+  await click(closeSheet);
+}
+
 const todoButton = '.dashboard-check-row [title="ToDo erledigen"]';
 const shoppingButton = '.dashboard-check-row [title="Einkaufsartikel abhaken"]';
 
@@ -220,6 +313,8 @@ try {
       await click(menuButton);
       await waitFor("!document.querySelector('.sidebar.open')");
       console.log(`PASS ${width}px mobile navigation: menu stays reachable while scrolling and opens below the pinned app bar`);
+      await checkNutritionScanner();
+      console.log(`PASS ${width}px barcode scanner: centered icon, inline preview, camera cleanup and manual EAN entry`);
     }
   }
 } finally {

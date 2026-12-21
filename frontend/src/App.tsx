@@ -115,6 +115,7 @@ import {
   type RecipeIngredient,
   type RecipePrepareResult,
   type RecipeNutrition,
+  type RecipeShoppingListMode,
   type RecipeShoppingListSyncResult,
   type ReceiptImportBookItem,
   type ReceiptImportBookRequest,
@@ -620,7 +621,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.71";
+const appVersion = "3.1.72";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -1091,7 +1092,7 @@ function formatSignedWeight(value: number) {
 }
 
 function formatRecipeShoppingAction(
-  action: RecipeShoppingListSyncResult["missing"][number]["action"],
+  action: RecipeShoppingListSyncResult["items"][number]["action"],
 ) {
   if (action === "created") {
     return "Neu auf Liste";
@@ -2902,10 +2903,10 @@ export default function App() {
     }
   }
 
-  async function syncRecipeMissingIngredients(recipeId: number) {
+  async function syncRecipeIngredients(recipeId: number, mode: RecipeShoppingListMode) {
     try {
       setApiError(null);
-      const result = await syncRecipeShoppingList(recipeId);
+      const result = await syncRecipeShoppingList(recipeId, mode);
       await loadData();
       return result;
     } catch (error) {
@@ -4781,7 +4782,7 @@ export default function App() {
             onRecipeStepAdd={addRecipeStep}
             onRecipeStepDraftChange={setRecipeStepDraft}
             onRecipeStepRemove={removeRecipeStep}
-            onSyncShoppingList={syncRecipeMissingIngredients}
+            onSyncShoppingList={syncRecipeIngredients}
             onSubmit={submitRecipe}
             pendingIngredients={pendingRecipeIngredients}
             productUnits={productUnits}
@@ -11744,7 +11745,7 @@ function RecipesPage({
   onRecipeStepAdd: () => void;
   onRecipeStepDraftChange: (value: string) => void;
   onRecipeStepRemove: (index: number) => void;
-  onSyncShoppingList: (recipeId: number) => Promise<RecipeShoppingListSyncResult>;
+  onSyncShoppingList: (recipeId: number, mode: RecipeShoppingListMode) => Promise<RecipeShoppingListSyncResult>;
   onSubmit: (event: FormEvent) => void;
   pendingIngredients: PendingRecipeIngredient[];
   productUnits: ProductUnit[];
@@ -11780,6 +11781,8 @@ function RecipesPage({
   const recipeSteps = splitRecipeSteps(form.instructions);
   const [ingredientEditorOpen, setIngredientEditorOpen] = useState(false);
   const [preparingRecipeId, setPreparingRecipeId] = useState<number | null>(null);
+  const [shoppingChoiceRecipeId, setShoppingChoiceRecipeId] = useState<number | null>(null);
+  const stockActionInFlight = useRef(false);
   const [shoppingSyncResults, setShoppingSyncResults] = useState<
     Record<number, RecipeShoppingListSyncResult>
   >({});
@@ -11870,6 +11873,7 @@ function RecipesPage({
   const preparingSpices = preparingRecipe?.spices ?? [];
   const preparingShoppingSyncResult =
     preparingRecipe === null ? null : shoppingSyncResults[preparingRecipe.id] ?? null;
+  const preparingShoppingChoice = preparingRecipe !== null && shoppingChoiceRecipeId === preparingRecipe.id;
   const preparingNeedsSubrecipes = preparingShoppingSyncResult?.requires_subrecipe_preparation;
   const preparingHasShortage = preparingNeedsSubrecipes || Boolean(preparingShoppingSyncResult?.missing.length);
   const preparingShoppingSyncing =
@@ -11896,20 +11900,29 @@ function RecipesPage({
     });
   }, [recipeTags]);
 
-  async function syncPreparingRecipeShoppingList(recipeId: number) {
+  async function syncPreparingRecipeShoppingList(recipeId: number, mode: RecipeShoppingListMode) {
+    if (stockActionInFlight.current) return;
+    stockActionInFlight.current = true;
     setShoppingSyncingRecipeId(recipeId);
+    setPrepareMessages((current) => ({ ...current, [recipeId]: "" }));
     try {
-      const result = await onSyncShoppingList(recipeId);
+      const result = await onSyncShoppingList(recipeId, mode);
       setShoppingSyncResults((current) => ({
         ...current,
         [recipeId]: result,
       }));
+      setShoppingChoiceRecipeId(null);
+    } catch (error) {
+      setPrepareMessages((current) => ({ ...current, [recipeId]: apiErrorMessage(error) }));
     } finally {
+      stockActionInFlight.current = false;
       setShoppingSyncingRecipeId(null);
     }
   }
 
   async function prepareInventoryRecipe(recipeId: number) {
+    if (stockActionInFlight.current) return;
+    stockActionInFlight.current = true;
     setPreparingInventoryRecipeId(recipeId);
     setPlannedServingCount(0);
     setPrepareMessages((current) => {
@@ -11941,27 +11954,7 @@ function RecipesPage({
       }));
     } catch (error) {
       if (isRecipeStockShortageError(error)) {
-        const message = apiErrorMessage(error);
-        const shouldAddMissing = window.confirm(
-          "Es ist zu wenig Bestand vorhanden. Fehlende Zutaten auf die Einkaufsliste setzen?",
-        );
-        if (!shouldAddMissing) {
-          setPrepareMessages((current) => ({
-            ...current,
-            [recipeId]: message,
-          }));
-          return;
-        }
-
-        try {
-          await syncPreparingRecipeShoppingList(recipeId);
-        } catch (shoppingError) {
-          setPrepareMessages((current) => ({
-            ...current,
-            [recipeId]: apiErrorMessage(shoppingError),
-          }));
-        }
-        return;
+        setShoppingChoiceRecipeId(recipeId);
       }
 
       setPrepareMessages((current) => ({
@@ -11972,6 +11965,7 @@ function RecipesPage({
             : "Gericht konnte nicht zubereitet werden.",
       }));
     } finally {
+      stockActionInFlight.current = false;
       setPreparingInventoryRecipeId(null);
     }
   }
@@ -11998,6 +11992,7 @@ function RecipesPage({
 
   function openPreparingRecipe(recipeId: number) {
     setPreparingRecipeId(recipeId);
+    setShoppingChoiceRecipeId(null);
     setPlannedServingCount(0);
     setShoppingSyncResults((current) => {
       if (!(recipeId in current)) {
@@ -12792,8 +12787,9 @@ function RecipesPage({
                   className="button primary"
                   disabled={
                     preparingRecipe.ingredients.length === 0 ||
-                    preparingInventoryBusy ||
-                    preparingShoppingSyncing
+                    preparingInventoryRecipeId !== null ||
+                    shoppingSyncingRecipeId !== null ||
+                    preparingShoppingChoice
                   }
                   onClick={() => void prepareInventoryRecipe(preparingRecipe.id)}
                   type="button"
@@ -12807,10 +12803,29 @@ function RecipesPage({
                 </button>
               </div>
               {preparingMessage && (
-                <div className="prepare-stock-result missing">
+                <div className="prepare-stock-result missing" role="alert">
                   <div className="prepare-stock-result-head">
                     <AlertTriangle size={18} />
                     <strong>{preparingMessage}</strong>
+                  </div>
+                </div>
+              )}
+              {preparingShoppingChoice && (
+                <div className="prepare-stock-result prepare-shopping-choice" role="group" aria-label="Zutaten auf die Einkaufsliste setzen">
+                  <strong>Was soll auf die Einkaufsliste?</strong>
+                  <div className="prepare-stock-actions">
+                    <button className="button secondary" disabled={preparingShoppingSyncing}
+                      onClick={() => setShoppingChoiceRecipeId(null)} type="button">
+                      Abbrechen
+                    </button>
+                    <button className="button secondary" disabled={preparingShoppingSyncing}
+                      onClick={() => void syncPreparingRecipeShoppingList(preparingRecipe.id, "all")} type="button">
+                      Alle Zutaten
+                    </button>
+                    <button className="button primary" disabled={preparingShoppingSyncing}
+                      onClick={() => void syncPreparingRecipeShoppingList(preparingRecipe.id, "missing")} type="button">
+                      Nur fehlende Zutaten
+                    </button>
                   </div>
                 </div>
               )}
@@ -12859,18 +12874,19 @@ function RecipesPage({
               {preparingShoppingSyncResult && (
                 <div
                   className={`prepare-stock-result ${preparingHasShortage ? "missing" : "complete"}`}
+                  role="status"
                 >
                   <div className="prepare-stock-result-head">
                     {preparingHasShortage ? <AlertTriangle size={18} /> : <CheckCircle2 size={18} />}
                     <strong>
-                      {preparingShoppingSyncResult.missing.length > 0
-                        ? "Fehlende Zutaten auf der Einkaufsliste"
+                      {preparingShoppingSyncResult.items.length > 0
+                        ? preparingShoppingSyncResult.mode === "all" ? "Alle Zutaten auf der Einkaufsliste" : "Fehlende Zutaten auf der Einkaufsliste"
                         : preparingNeedsSubrecipes ? "Einzelzutaten sind vorhanden" : "Bestand reicht aus"}
                     </strong>
                   </div>
-                  {preparingShoppingSyncResult.missing.length > 0 && (
+                  {preparingShoppingSyncResult.items.length > 0 && (
                     <div className="prepare-stock-missing-list">
-                      {preparingShoppingSyncResult.missing.map((item) => (
+                      {preparingShoppingSyncResult.items.map((item) => (
                         <div
                           className="prepare-stock-missing-row"
                           key={`${item.food_id}-${item.unit}`}
@@ -12996,24 +13012,14 @@ function NutritionPage({
   const [activeTool, setActiveTool] = useState<"mealprep" | "weight" | null>(
     null,
   );
-  const [sheetMode, setSheetMode] = useState<"search" | "details">("search");
+  const [sheetMode, setSheetMode] = useState<"search" | "scanner" | "details">("search");
   const [nutritionSearch, setNutritionSearch] = useState("");
-  const [barcodePanelOpen, setBarcodePanelOpen] = useState(false);
-  const [barcodeInput, setBarcodeInput] = useState("");
-  const [barcodeBusy, setBarcodeBusy] = useState(false);
-  const [barcodeStatus, setBarcodeStatus] = useState("");
   const [barcodeFoodOverride, setBarcodeFoodOverride] = useState<Food | null>(
     null,
   );
   const [barcodeInventoryItems, setBarcodeInventoryItems] = useState<
     InventoryItemSummary[]
   >([]);
-  const [scannerActive, setScannerActive] = useState(false);
-  const [cameraError, setCameraError] = useState("");
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const scanLoopRef = useRef<number | null>(null);
-  const scannerRunningRef = useRef(false);
   const timelineStartSlot = 12;
   const timelineEndSlot = 44;
   const timelineSlots = Array.from(
@@ -13275,37 +13281,9 @@ function NutritionPage({
     )
     .slice(0, 8);
 
-  function barcodeDetector() {
-    return (
-      globalThis as typeof globalThis & {
-        BarcodeDetector?: BarcodeDetectorConstructor;
-      }
-    ).BarcodeDetector;
-  }
-
-  function stopBarcodeScanner() {
-    scannerRunningRef.current = false;
-    if (scanLoopRef.current !== null) {
-      cancelAnimationFrame(scanLoopRef.current);
-      scanLoopRef.current = null;
-    }
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    setScannerActive(false);
-  }
-
-  function openBarcodePanel() {
+  function openBarcodeScanner() {
     setAddSheetOpen(true);
-    setSheetMode("search");
-    setBarcodePanelOpen(true);
-    setBarcodeStatus("");
-    setCameraError("");
-  }
-
-  function closeBarcodePanel() {
-    stopBarcodeScanner();
-    setBarcodePanelOpen(false);
-    setCameraError("");
+    setSheetMode("scanner");
   }
 
   function applyBarcodeLookup(result: FoodBarcodeLookup) {
@@ -13321,91 +13299,7 @@ function NutritionPage({
       unit,
     });
     setNutritionSearch("");
-    setBarcodeStatus(
-      `${food.name} gefunden${
-        result.inventory_items.length > 0 ? " - im Bestand vorhanden" : ""
-      }.`,
-    );
-    setBarcodePanelOpen(false);
     setSheetMode("details");
-  }
-
-  async function lookupBarcode(code: string) {
-    const normalizedBarcode = code.replace(/\D/g, "");
-    if (normalizedBarcode.length < 8) {
-      setBarcodeStatus("Bitte einen gueltigen EAN-Code eingeben.");
-      return;
-    }
-
-    try {
-      setBarcodeBusy(true);
-      setBarcodeStatus("EAN wird gesucht...");
-      const result = await lookupFoodByBarcode(normalizedBarcode);
-      applyBarcodeLookup(result);
-    } catch (error) {
-      setBarcodeStatus(
-        error instanceof Error
-          ? error.message
-          : "EAN konnte nicht gefunden werden.",
-      );
-    } finally {
-      setBarcodeBusy(false);
-    }
-  }
-
-  async function startBarcodeScanner() {
-    const Detector = barcodeDetector();
-    if (!Detector) {
-      setCameraError(
-        "Kamera-Scan wird von diesem Browser nicht unterstuetzt. EAN manuell eingeben.",
-      );
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Keine Kamera-Schnittstelle verfuegbar.");
-      return;
-    }
-
-    try {
-      setCameraError("");
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-      const detector = new Detector({
-        formats: ["ean_13", "ean_8", "upc_a", "upc_e"],
-      });
-      scannerRunningRef.current = true;
-      setScannerActive(true);
-
-      const scanFrame = async () => {
-        if (!scannerRunningRef.current || !videoRef.current) {
-          return;
-        }
-        try {
-          const codes = await detector.detect(videoRef.current);
-          const rawValue = codes[0]?.rawValue;
-          if (rawValue) {
-            stopBarcodeScanner();
-            setBarcodeInput(rawValue);
-            await lookupBarcode(rawValue);
-            return;
-          }
-        } catch {
-          setCameraError("Barcode konnte im Kamerabild nicht gelesen werden.");
-        }
-        scanLoopRef.current = requestAnimationFrame(scanFrame);
-      };
-
-      scanLoopRef.current = requestAnimationFrame(scanFrame);
-    } catch {
-      setCameraError("Kamera konnte nicht gestartet werden.");
-      stopBarcodeScanner();
-    }
   }
 
   function matchingInventoryItemsForFood(food: Food) {
@@ -13486,15 +13380,9 @@ function NutritionPage({
     }
   }, [editingMealLogId]);
 
-  useEffect(() => () => stopBarcodeScanner(), []);
-
   function openFoodSearch(slot?: number) {
-    stopBarcodeScanner();
     setBarcodeFoodOverride(null);
     setBarcodeInventoryItems([]);
-    setBarcodePanelOpen(false);
-    setBarcodeStatus("");
-    setCameraError("");
     setNutritionSearch("");
     onFormChange({
       ...form,
@@ -13562,11 +13450,9 @@ function NutritionPage({
 
   function closeAddSheet() {
     if (mealSavePending.current) return;
-    stopBarcodeScanner();
     setAddSheetOpen(false);
     setSheetMode("search");
     setNutritionSearch("");
-    setBarcodePanelOpen(false);
     if (editingMealLogId !== null) {
       onCancelEdit();
     }
@@ -13588,11 +13474,9 @@ function NutritionPage({
       const saved = await onSubmit(undefined, { deductInventory, bookingKey: mealBookingAttempt.current.key });
       if (!saved) return;
       mealBookingAttempt.current = null;
-      stopBarcodeScanner();
       setAddSheetOpen(false);
       setSheetMode("search");
       setNutritionSearch("");
-      setBarcodePanelOpen(false);
     } finally {
       mealSavePending.current = false;
       setMealSaving(false);
@@ -13828,8 +13712,9 @@ function NutritionPage({
             <span>Lebensmittel suchen</span>
           </button>
           <button
+            aria-label="Barcode scannen"
             className="nutrition-barcode-pill"
-            onClick={openBarcodePanel}
+            onClick={openBarcodeScanner}
             type="button"
           >
             <ScanBarcode size={24} />
@@ -13967,7 +13852,7 @@ function NutritionPage({
           className="nutrition-sheet-backdrop"
           onClose={closeAddSheet}
         >
-          <section className="nutrition-add-sheet" data-search-scroll>
+          <section className={`nutrition-add-sheet${sheetMode === "scanner" ? " scanner-open" : ""}`} data-search-scroll>
             <div className="nutrition-sheet-grip" />
             <div className="nutrition-sheet-top">
               <button
@@ -14002,88 +13887,10 @@ function NutritionPage({
               </button>
             </div>
 
-            {sheetMode === "search" ? (
+            {sheetMode === "scanner" ? (
+              <NutritionBarcodeScanner onBack={() => openFoodSearch()} onFound={applyBarcodeLookup} />
+            ) : sheetMode === "search" ? (
               <>
-                {barcodePanelOpen && (
-                  <div className="nutrition-barcode-panel">
-                    <div className="nutrition-barcode-panel-head">
-                      <div>
-                        <strong>EAN scannen</strong>
-                        <span>Produkt wird nur im Kalorientracker eingetragen.</span>
-                      </div>
-                      <button
-                        className="icon-button"
-                        onClick={closeBarcodePanel}
-                        title="Scanner schliessen"
-                        type="button"
-                      >
-                        <X size={16} />
-                      </button>
-                    </div>
-                    <div className="nutrition-camera-frame">
-                      <video
-                        muted
-                        playsInline
-                        ref={videoRef}
-                      />
-                      {!scannerActive && (
-                        <button
-                          className="button secondary"
-                          disabled={barcodeBusy}
-                          onClick={() => void startBarcodeScanner()}
-                          type="button"
-                        >
-                          <Camera size={16} />
-                          Kamera starten
-                        </button>
-                      )}
-                      {scannerActive && (
-                        <button
-                          className="button secondary"
-                          onClick={stopBarcodeScanner}
-                          type="button"
-                        >
-                          <X size={16} />
-                          Kamera stoppen
-                        </button>
-                      )}
-                    </div>
-                    <form
-                      className="nutrition-barcode-form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        void lookupBarcode(barcodeInput);
-                      }}
-                    >
-                      <label className="nutrition-detail-field">
-                        <span>EAN-Code</span>
-                        <input
-                          inputMode="numeric"
-                          onChange={(event) => setBarcodeInput(event.target.value)}
-                          placeholder="z.B. 400..."
-                          value={barcodeInput}
-                        />
-                      </label>
-                      <button
-                        className="button primary"
-                        disabled={barcodeBusy}
-                        type="submit"
-                      >
-                        <Search size={16} />
-                        {barcodeBusy ? "Suche" : "Eintragen"}
-                      </button>
-                    </form>
-                    {(barcodeStatus || cameraError) && (
-                      <div
-                        className={`nutrition-barcode-message ${
-                          cameraError ? "error" : ""
-                        }`}
-                      >
-                        {cameraError || barcodeStatus}
-                      </div>
-                    )}
-                  </div>
-                )}
                 <div className="nutrition-search-tabs">
                   <button
                     className={form.kind === "food" ? "active" : ""}
@@ -14454,6 +14261,190 @@ function NutritionPage({
             )}
           </section>
         </ModalBackdrop>
+      )}
+    </div>
+  );
+}
+
+function NutritionBarcodeScanner({
+  onBack,
+  onFound,
+}: {
+  onBack: () => void;
+  onFound: (result: FoodBarcodeLookup) => void;
+}) {
+  const [manualOpen, setManualOpen] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const [barcodeInput, setBarcodeInput] = useState("");
+  const [barcodeStatus, setBarcodeStatus] = useState("");
+  const [barcodeBusy, setBarcodeBusy] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const lookupPending = useRef(false);
+  const mounted = useRef(false);
+  const onFoundRef = useRef(onFound);
+
+  useEffect(() => {
+    onFoundRef.current = onFound;
+  }, [onFound]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const lookupBarcode = useCallback(async (code: string) => {
+    if (lookupPending.current) return;
+    const barcode = code.replace(/\D/g, "");
+    setBarcodeInput(barcode);
+    if (barcode.length < 8) {
+      setBarcodeStatus("Bitte einen gültigen EAN-Code eingeben.");
+      return;
+    }
+
+    lookupPending.current = true;
+    setBarcodeBusy(true);
+    setBarcodeStatus("EAN wird gesucht …");
+    try {
+      const result = await lookupFoodByBarcode(barcode);
+      if (mounted.current) onFoundRef.current(result);
+    } catch (error) {
+      if (mounted.current) {
+        setBarcodeStatus(error instanceof Error ? error.message : "EAN konnte nicht gefunden werden.");
+      }
+    } finally {
+      lookupPending.current = false;
+      if (mounted.current) setBarcodeBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (manualOpen) return;
+    const video = videoRef.current;
+    if (!video) return;
+
+    let disposed = false;
+    let stream: MediaStream | null = null;
+    let frame = 0;
+    function releaseCamera() {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      stream?.getTracks().forEach((track) => track.stop());
+      stream = null;
+      if (video) video.srcObject = null;
+    }
+
+    function showCameraError(message: string) {
+      if (disposed) return;
+      releaseCamera();
+      setCameraActive(false);
+      setCameraError(message);
+      setManualOpen(true);
+    }
+
+    async function startCamera(preview: HTMLVideoElement) {
+      const Detector = (globalThis as typeof globalThis & {
+        BarcodeDetector?: BarcodeDetectorConstructor;
+      }).BarcodeDetector;
+      if (!Detector || !navigator.mediaDevices?.getUserMedia) {
+        showCameraError("Kamera-Scan ist in diesem Browser nicht verfügbar. Gib den EAN-Code von Hand ein.");
+        return;
+      }
+
+      try {
+        const detector = new Detector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e"] });
+        const cameraStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false,
+        });
+        if (disposed) {
+          cameraStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = cameraStream;
+        preview.srcObject = stream;
+        await preview.play();
+        if (disposed) return;
+        setCameraActive(true);
+
+        async function scanFrame() {
+          try {
+            const codes = await detector.detect(preview);
+            if (disposed) return;
+            const barcode = codes[0]?.rawValue;
+            if (barcode) {
+              releaseCamera();
+              setCameraActive(false);
+              setManualOpen(true);
+              void lookupBarcode(barcode);
+              return;
+            }
+            frame = requestAnimationFrame(() => void scanFrame());
+          } catch {
+            showCameraError("Barcode-Erkennung fehlgeschlagen. Du kannst die Kamera erneut starten.");
+          }
+        }
+
+        frame = requestAnimationFrame(() => void scanFrame());
+      } catch (error) {
+        showCameraError(error instanceof DOMException && error.name === "NotAllowedError"
+          ? "Kein Kamerazugriff. Erlaube den Zugriff oder gib den EAN-Code von Hand ein."
+          : "Kamera konnte nicht geöffnet werden. Prüfe den Kamerazugriff oder gib den EAN-Code von Hand ein.");
+      }
+    }
+
+    frame = requestAnimationFrame(() => void startCamera(video));
+    return releaseCamera;
+  }, [manualOpen, lookupBarcode]);
+
+  function toggleManualEntry() {
+    setCameraActive(false);
+    setCameraError("");
+    setBarcodeStatus("");
+    setManualOpen((current) => !current);
+  }
+
+  return (
+    <div className={`nutrition-scanner-view${manualOpen ? " manual" : ""}`}>
+      <header className="nutrition-scanner-header">
+        <button aria-label="Zur Lebensmittelsuche" className="nutrition-sheet-round" onClick={onBack} type="button">
+          <ChevronLeft size={22} />
+        </button>
+        <h3>Barcode scannen</h3>
+        <button className="button secondary nutrition-scanner-manual" disabled={barcodeBusy}
+          aria-expanded={manualOpen} onClick={toggleManualEntry} type="button">
+          {manualOpen ? "Kamera" : "EAN eingeben"}
+        </button>
+      </header>
+      {manualOpen ? (
+        <form className="nutrition-scanner-form" data-search-region onSubmit={(event) => {
+          event.preventDefault();
+          void lookupBarcode(barcodeInput);
+        }}>
+          {cameraError && <p className="nutrition-barcode-message error" role="alert">{cameraError}</p>}
+          <label className="nutrition-detail-field">
+            <span>EAN-Code</span>
+            <input autoComplete="off" disabled={barcodeBusy} inputMode="numeric"
+              onChange={(event) => setBarcodeInput(event.target.value)} placeholder="z. B. 400…" value={barcodeInput} />
+          </label>
+          <button className="button primary" data-search-results disabled={barcodeBusy} type="submit">
+            <Search size={16} />
+            {barcodeBusy ? "Suche läuft" : "Eintragen"}
+          </button>
+          {barcodeStatus && (
+            <p className={`nutrition-barcode-message${barcodeBusy ? "" : " error"}`} role={barcodeBusy ? "status" : "alert"}>
+              {barcodeStatus}
+            </p>
+          )}
+        </form>
+      ) : (
+        <div className={`nutrition-scanner-preview${cameraActive ? " active" : ""}`}>
+          <video aria-hidden="true" autoPlay muted playsInline ref={videoRef} />
+          {cameraActive
+            ? <div aria-hidden="true" className="nutrition-scanner-reticle" />
+            : <p role="status">Kamera wird geöffnet …</p>}
+          {cameraActive && <p className="nutrition-scanner-hint">Barcode im Rahmen ausrichten</p>}
+        </div>
       )}
     </div>
   );

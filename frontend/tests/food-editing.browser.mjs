@@ -26,7 +26,6 @@ await new Promise((resolve, reject) => {
 const pending = new Map();
 let sequence = 0;
 let rejectInventorySave = false;
-let confirmRecipeShopping = false;
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
     const id = ++sequence;
@@ -58,10 +57,7 @@ socket.addEventListener("message", ({ data }) => {
       });
     }
   } else if (message.method === "Page.javascriptDialogOpening") {
-    const accept = confirmRecipeShopping && message.params.type === "confirm"
-      && /Fehlende Zutaten.*Einkaufsliste/.test(message.params.message);
-    if (accept) confirmRecipeShopping = false;
-    void send("Page.handleJavaScriptDialog", { accept });
+    void send("Page.handleJavaScriptDialog", { accept: false });
   }
 });
 async function evaluate(expression) {
@@ -679,6 +675,9 @@ async function assertNestedRecipeShopping(gramUnit) {
   const onions = await request("/foods", "POST", {
     name: "Zwiebeln für Saucenregression", product_unit_id: gramUnit.id,
   });
+  const rice = await request("/foods", "POST", {
+    name: "Reis für Einkaufsregression", product_unit_id: gramUnit.id,
+  });
   const sauce = await request("/recipes", "POST", {
     name: "Tomatensauce für Einkaufsregression", servings: 4,
     ingredients: [
@@ -688,13 +687,19 @@ async function assertNestedRecipeShopping(gramUnit) {
   });
   const main = await request("/recipes", "POST", {
     name: "Gericht mit Tomatensauce für Einkaufsregression", servings: 3,
-    ingredients: [{ food_id: sauce.prepared_food_id, quantity: 3, unit: "Portion" }],
+    ingredients: [
+      { food_id: sauce.prepared_food_id, quantity: 3, unit: "Portion" },
+      { food_id: rice.id, quantity: 90, unit: "g" },
+    ],
   });
   const storedSauce = await request("/inventory", "POST", {
     name: sauce.name, food_id: sauce.prepared_food_id, quantity: 1, unit: "Portion",
   });
   const storedTomatoes = await request("/inventory", "POST", {
     name: tomatoes.name, food_id: tomatoes.id, quantity: 30, unit: "g",
+  });
+  const storedRice = await request("/inventory", "POST", {
+    name: rice.name, food_id: rice.id, quantity: 110, unit: "g",
   });
 
   await clickButton(".topbar-actions", "Aktualisieren");
@@ -707,30 +712,41 @@ async function assertNestedRecipeShopping(gramUnit) {
   await evaluate(`(${prepare}).click()`);
   await waitFor(`document.querySelector('.prepare-panel h2')?.textContent.includes(${JSON.stringify(main.name)})`);
 
-  const shoppingRows = "Array.from(document.querySelectorAll('.prepare-stock-missing-list .prepare-stock-missing-row > span'), row => row.textContent.trim())";
-  confirmRecipeShopping = true;
-  try {
+  const choice = ".prepare-panel .prepare-shopping-choice";
+  const choiceButtons = `Array.from(document.querySelectorAll('${choice} button'), button => button.textContent.trim())`;
+  const openChoice = async () => {
     await clickButton(".prepare-panel", "Gericht zubereiten");
-    await waitFor(`${shoppingRows}.length === 2`);
-    assert.equal(confirmRecipeShopping, false, "The preparation asks before adding the missing ingredients");
-    assert.deepEqual(
-      await evaluate(`${shoppingRows}.sort()`),
-      [tomatoes.name, onions.name].sort(),
-    );
-  } finally {
-    confirmRecipeShopping = false;
-  }
+    await waitFor(`${choiceButtons}.includes('Nur fehlende Zutaten') && ${choiceButtons}.includes('Alle Zutaten')`);
+  };
+  const foodIds = [tomatoes.id, onions.id, rice.id];
+  const listedIngredients = (shopping) => shopping.filter(item => foodIds.includes(item.food_id))
+    .map(item => [item.name, item.quantity, item.unit]).sort();
 
+  await openChoice();
+  assert.deepEqual(listedIngredients(await request("/shopping-list")), []);
+  await clickButton(choice, "Abbrechen");
+  await waitFor(`!document.querySelector('${choice}')`);
+  assert.deepEqual(listedIngredients(await request("/shopping-list")), []);
+
+  await openChoice();
+  await clickButton(choice, "Nur fehlende Zutaten");
+  await waitFor("document.querySelector('.prepare-stock-result-head strong')?.textContent === 'Fehlende Zutaten auf der Einkaufsliste'");
+  const shoppingRows = "Array.from(document.querySelectorAll('.prepare-stock-missing-list .prepare-stock-missing-row > span'), row => row.textContent.trim())";
+  assert.deepEqual(await evaluate(`${shoppingRows}.sort()`), [tomatoes.name, onions.name].sort());
+  assert.deepEqual(listedIngredients(await request("/shopping-list")),
+    [[tomatoes.name, 90, "g"], [onions.name, 80, "g"]].sort());
+
+  await openChoice();
+  await clickButton(choice, "Alle Zutaten");
+  await waitFor("document.querySelector('.prepare-stock-result-head strong')?.textContent === 'Alle Zutaten auf der Einkaufsliste'");
   const shopping = await request("/shopping-list");
-  assert.deepEqual(
-    shopping.filter(item => [tomatoes.id, onions.id].includes(item.food_id))
-      .map(item => [item.name, item.quantity, item.unit]).sort(),
-    [[tomatoes.name, 90, "g"], [onions.name, 80, "g"]].sort(),
-  );
+  assert.deepEqual(listedIngredients(shopping),
+    [[tomatoes.name, 90 + 180, "g"], [onions.name, 80 + 120, "g"], [rice.name, 90, "g"]].sort());
   assert.equal(shopping.some(item => item.food_id === sauce.prepared_food_id || item.name === sauce.name), false);
   const inventory = await request("/inventory");
   assert.equal(inventory.find(item => item.id === storedSauce.id)?.quantity, 1);
   assert.equal(inventory.find(item => item.id === storedTomatoes.id)?.quantity, 30);
+  assert.equal(inventory.find(item => item.id === storedRice.id)?.quantity, 110);
   assert.equal(inventory.some(item => item.food_id === main.prepared_food_id), false);
   await click('.prepare-panel [title="Schliessen"]');
 }
@@ -1456,7 +1472,7 @@ try {
     await assertRecipeDuplicationAndTimeFilter(food.id, width);
     console.log(`PASS ${width}px recipes: preparation and total times, drag-selectable calorie range, combined filters and independent copies`);
     await assertNestedRecipeShopping(unit);
-    console.log(`PASS ${width}px recipe shopping: partial prepared stock produces only the missing quantities of individual ingredients`);
+    console.log(`PASS ${width}px recipe shopping: cancel, missing quantities and all individual ingredients, including fully stocked items`);
   }
 } finally {
   await send("Page.navigate", { url: "about:blank" });

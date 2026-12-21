@@ -90,12 +90,12 @@ def shopping_unit_for_food(food: models.Food, fallback_unit: str) -> str:
     return product_unit or fallback_unit
 
 
-def shopping_quantity_for_missing_ingredient(
+def shopping_quantity_for_ingredient(
     food: models.Food,
-    missing_grams: float,
+    grams: float,
     unit: str,
 ) -> float:
-    quantity = quantity_in_unit(food, missing_grams, unit)
+    quantity = quantity_in_unit(food, grams, unit)
     if quantity <= 0:
         return 1.0
     return float(max(1, math.ceil(quantity - 0.000001)))
@@ -136,20 +136,19 @@ def open_shopping_item_for_ingredient(
     )
 
 
-def merge_missing_quantity_into_shopping_item(
+def merge_recipe_quantity_into_shopping_item(
     shopping_item: models.ShoppingListItem,
     quantity: float,
-    recipe_name: str,
+    note: str,
 ) -> models.ShoppingListItem:
     shopping_item.quantity = normalized_quantity(
         normalized_quantity(shopping_item.quantity) + normalized_quantity(quantity)
     )
     shopping_item.priority = max(shopping_item.priority, 1)
-    note = f"Fehlt fuer Gericht: {recipe_name}"
     if not shopping_item.notes:
         shopping_item.notes = note
     elif note not in shopping_item.notes:
-            shopping_item.notes = f"{shopping_item.notes}; {note}"
+        shopping_item.notes = f"{shopping_item.notes}; {note}"
     return shopping_item
 
 
@@ -186,6 +185,8 @@ def inventory_amount_in_grams(items: list[models.InventoryItem]) -> float:
 def recipe_shopping_requirements(
     db: Session,
     recipe: models.Recipe,
+    *,
+    credit_prepared_stock: bool = True,
 ) -> tuple[list[RecipeShoppingRequirement], bool]:
     totals: dict[int, RecipeShoppingRequirement] = {}
     source_recipes: dict[int, models.Recipe | None] = {}
@@ -217,12 +218,14 @@ def recipe_shopping_requirements(
                     raise HTTPException(422, "Die benötigte Zutatenmenge ist zu groß.")
                 continue
 
-            if food.id not in remaining_prepared_stock:
-                remaining_prepared_stock[food.id] = inventory_amount_in_grams(matching_inventory_items(db, food.id))
-            available_grams = remaining_prepared_stock[food.id]
-            remaining_prepared_stock[food.id] = max(0.0, available_grams - grams)
-            missing_grams = normalized_quantity(grams - available_grams)
-            if missing_grams <= 0.000001:
+            subrecipe_grams = grams
+            if credit_prepared_stock:
+                if food.id not in remaining_prepared_stock:
+                    remaining_prepared_stock[food.id] = inventory_amount_in_grams(matching_inventory_items(db, food.id))
+                available_grams = remaining_prepared_stock[food.id]
+                remaining_prepared_stock[food.id] = max(0.0, available_grams - grams)
+                subrecipe_grams = normalized_quantity(grams - available_grams)
+            if subrecipe_grams <= 0.000001:
                 continue
 
             if subrecipe.id in ancestors:
@@ -234,7 +237,7 @@ def recipe_shopping_requirements(
             if not math.isfinite(batch_grams) or batch_grams <= 0:
                 raise HTTPException(422, f"Die Portionsmenge von „{subrecipe.name}“ ist ungültig.")
             requires_subrecipe_preparation = True
-            pending.append((subrecipe, missing_grams / batch_grams, (*ancestors, subrecipe.id)))
+            pending.append((subrecipe, subrecipe_grams / batch_grams, (*ancestors, subrecipe.id)))
 
     return list(totals.values()), requires_subrecipe_preparation
 
@@ -465,29 +468,33 @@ def update_recipe(
 def sync_missing_recipe_ingredients_to_shopping_list(
     recipe_id: int,
     db: Session = Depends(get_db),
+    sync_in: schemas.RecipeShoppingListSyncRequest | None = None,
 ):
     recipe = get_recipe_or_404(db, recipe_id)
-    requirements, requires_subrecipe_preparation = recipe_shopping_requirements(db, recipe)
+    mode = sync_in.mode if sync_in is not None else "missing"
+    missing_requirements, requires_subrecipe_preparation = recipe_shopping_requirements(db, recipe)
+    requirements = (
+        recipe_shopping_requirements(db, recipe, credit_prepared_stock=False)[0]
+        if mode == "all" else missing_requirements
+    )
+    remaining_requirements = {requirement.food.id: requirement.grams for requirement in missing_requirements}
+    note = f"Zutat fuer Gericht: {recipe.name}" if mode == "all" else f"Fehlt fuer Gericht: {recipe.name}"
+    synced_ingredients = []
     missing_ingredients = []
     changed_items: list[models.ShoppingListItem] = []
 
     for requirement in requirements:
         food = requirement.food
         unit = requirement.unit
-        shopping_unit = shopping_unit_for_food(food, unit)
-        required_quantity = quantity_in_unit(food, requirement.grams, unit)
         inventory_items = matching_inventory_items(db, food.id)
         available_grams = inventory_amount_in_grams(inventory_items)
-        missing_grams = normalized_quantity(requirement.grams - available_grams)
-        missing_quantity = quantity_in_unit(food, missing_grams, unit)
-        if missing_grams <= 0.000001:
+        remaining_grams = remaining_requirements.get(food.id, 0.0)
+        missing_grams = max(0.0, normalized_quantity(remaining_grams - available_grams))
+        shopping_grams = requirement.grams if mode == "all" else missing_grams
+        if shopping_grams <= 0.000001:
             continue
-        available_quantity = quantity_in_unit(food, available_grams, unit)
-        shopping_quantity = shopping_quantity_for_missing_ingredient(
-            food,
-            missing_grams,
-            shopping_unit,
-        )
+        shopping_unit = shopping_unit_for_food(food, unit)
+        shopping_quantity = shopping_quantity_for_ingredient(food, shopping_grams, shopping_unit)
 
         shopping_item = open_shopping_item_for_ingredient(
             db,
@@ -504,40 +511,36 @@ def sync_missing_recipe_ingredients_to_shopping_list(
                 unit=shopping_unit,
                 is_checked=False,
                 priority=1,
-                notes=f"Fehlt fuer Gericht: {recipe.name}",
+                notes=note,
             )
-            db.add(shopping_item)
-            changed_items.append(shopping_item)
             action = "created"
-        elif shopping_quantity > 0:
+        else:
             fill_recipe_shopping_item_references(
                 shopping_item,
                 food,
                 inventory_items,
             )
-            merge_missing_quantity_into_shopping_item(
-                shopping_item,
-                shopping_quantity,
-                recipe.name,
-            )
-            db.add(shopping_item)
-            changed_items.append(shopping_item)
+            merge_recipe_quantity_into_shopping_item(shopping_item, shopping_quantity, note)
             action = "updated"
-        else:
-            action = "covered"
+        db.add(shopping_item)
+        changed_items.append(shopping_item)
 
-        missing_ingredients.append(
-            {
-                "food_id": food.id,
-                "name": food.name,
-                "required_quantity": required_quantity,
-                "available_quantity": available_quantity,
-                "missing_quantity": missing_quantity,
-                "unit": unit,
-                "action": action,
-                "shopping_item": shopping_item,
-            }
-        )
+        entry = {
+            "food_id": food.id,
+            "name": food.name,
+            "required_quantity": quantity_in_unit(food, requirement.grams, unit),
+            "available_quantity": quantity_in_unit(food, available_grams, unit),
+            "missing_quantity": quantity_in_unit(food, missing_grams, unit),
+            "unit": unit,
+            "action": action,
+            "shopping_item": shopping_item,
+        }
+        synced_ingredients.append(entry)
+        if missing_grams > 0.000001:
+            missing_ingredients.append({
+                **entry,
+                "required_quantity": quantity_in_unit(food, remaining_grams, unit),
+            })
 
     try:
         if changed_items:
@@ -554,8 +557,10 @@ def sync_missing_recipe_ingredients_to_shopping_list(
     return {
         "recipe_id": recipe.id,
         "recipe_name": recipe.name,
+        "mode": mode,
         "requires_subrecipe_preparation": requires_subrecipe_preparation,
         "missing": missing_ingredients,
+        "items": synced_ingredients,
     }
 
 

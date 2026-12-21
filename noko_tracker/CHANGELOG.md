@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.72
+
+- Fehlen beim Zubereiten Zutaten, lässt sich die Einkaufsliste wahlweise um die Fehlmengen oder um den gesamten Zutatenbedarf des Rezepts ergänzen. Referenzierte Teilgerichte werden in Einzelzutaten aufgelöst.
+- Der Barcode-Button im mobilen Kalorientracker ist zentriert. Der Scanner öffnet eine eigene Ansicht mit Livebild, Scanrahmen und manueller EAN-Eingabe.
+
 ## 3.1.71
 
 - Termine im Dashboard öffnen den ausgewählten Kalendereintrag. Trainingstermine öffnen direkt das Trainingsmenü, bei geplanten Einheiten mit dem passenden Plan und Datum.

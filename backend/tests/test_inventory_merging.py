@@ -422,6 +422,9 @@ class InventoryMergingTest(unittest.TestCase):
         onion = self.call("POST", "/foods", {
             "name": "Zwiebel", "product_unit_id": self.gram["id"], "serving_size": 1, "serving_unit": "g",
         }, status=201)
+        basil = self.call("POST", "/foods", {
+            "name": "Basilikum", "product_unit_id": self.gram["id"], "serving_size": 1, "serving_unit": "g",
+        }, status=201)
         base = self.call("POST", "/recipes", {
             "name": "Soffritto", "servings": 2, "ingredients": [
                 {"food_id": tomato["id"], "quantity": 100, "unit": "g"},
@@ -438,12 +441,14 @@ class InventoryMergingTest(unittest.TestCase):
             "name": "Tomatenauflauf", "ingredients": [
                 {"food_id": tomato["id"], "quantity": 50, "unit": "g"},
                 {"food_id": sauce["prepared_food_id"], "quantity": 3, "unit": "Portion"},
+                {"food_id": basil["id"], "quantity": 10, "unit": "g"},
             ],
         }, status=201)
         self.call("DELETE", f'/recipes/{base["id"]}?keep_reference=true', status=204)
         self.store(1, "Portion", name=sauce["name"], food_id=sauce["prepared_food_id"])
         self.store(60, "g", name=tomato["name"], food_id=tomato["id"])
         self.store(25, "g", name=onion["name"], food_id=onion["id"])
+        self.store(40, "g", name=basil["name"], food_id=basil["id"])
         purchase = self.call("POST", "/shopping-list", {
             "name": tomato["name"], "food_id": tomato["id"], "quantity": 10, "unit": "g",
         }, status=201)
@@ -465,6 +470,25 @@ class InventoryMergingTest(unittest.TestCase):
         self.assertCountEqual(
             [(row["name"], row["quantity"], row["unit"]) for row in self.call("GET", "/shopping-list")],
             [("Tomate", 250, "g"), ("Zwiebel", 75, "g")],
+        )
+        self.assertEqual(self.call("GET", "/inventory"), before)
+
+        # All three sauce portions are broken down into ingredients, and the
+        # fully stocked basil is included. Existing shopping quantities merge.
+        entire_batch = self.call("POST", f'/recipes/{main["id"]}/sync-shopping-list', {"mode": "all"})
+        self.assertEqual(entire_batch["mode"], "all")
+        self.assertTrue(entire_batch["requires_subrecipe_preparation"])
+        self.assertEqual(
+            {row["name"]: row["required_quantity"] for row in entire_batch["items"]},
+            {"Tomate": 425, "Zwiebel": 150, "Basilikum": 10},
+        )
+        self.assertEqual(
+            {row["name"]: row["missing_quantity"] for row in entire_batch["missing"]},
+            {"Tomate": 240, "Zwiebel": 75},
+        )
+        self.assertCountEqual(
+            [(row["name"], row["quantity"], row["unit"]) for row in self.call("GET", "/shopping-list")],
+            [("Tomate", 675, "g"), ("Zwiebel", 225, "g"), ("Basilikum", 10, "g")],
         )
         self.assertEqual(self.call("GET", "/inventory"), before)
 
