@@ -666,6 +666,29 @@ async function assertRecipeDuplicationAndTimeFilter(foodId, width) {
   const editedCopy = await request(`/recipes/${copy.id}`);
   assert.equal(editedCopy.name, renamed);
   assert.deepEqual(editedCopy.spices, ["1 Prise Kreuzkümmel", source.spices[1]]);
+
+  const sameNamedFood = await request("/foods", "POST", { name: source.name, brand: "Testmarke" });
+  assert.ok(source.prepared_food_id);
+  assert.notEqual(sameNamedFood.id, source.prepared_food_id);
+  await clickButton(".topbar-actions", "Aktualisieren");
+  await waitFor("!document.querySelector('.loading-bar')");
+  if (!await evaluate("Boolean(document.querySelector('.sidebar-master-options'))")) {
+    await click('[title="Stammdaten verwalten"]');
+  }
+  await clickButton(".sidebar-master-options", "Lebensmittel");
+  const foodNames = "Array.from(document.querySelectorAll('.food-master-view .food-name-with-emoji > span:last-child'), el => el.textContent.trim())";
+  await waitFor(`${foodNames}.includes(${JSON.stringify(source.name)})`);
+  assert.equal(await evaluate(`${foodNames}.filter(name => name === ${JSON.stringify(source.name)}).length`), 1);
+  assert.equal(await evaluate(`${foodNames}.includes(${JSON.stringify(renamed)})`), false);
+
+  await clickButton(".sidebar-master-options", "Rezepte");
+  await waitFor("document.querySelector('.recipes-page h2')?.textContent === 'Rezepte'");
+  await waitFor(`Boolean(${card(source.name)})`);
+  await evaluate(`(${card(source.name)}).querySelector('[title="Gericht bearbeiten"]').click()`);
+  await waitFor(`${recipeName}?.value === ${JSON.stringify(source.name)}`);
+  await clickButton(".recipe-builder-footer", "Abbrechen");
+  await waitFor(`Boolean(${card(renamed)})`);
+  console.log(`PASS ${width}px recipe master data: prepared entries are hidden from foods, same-name foods remain, and recipes can be edited separately`);
 }
 
 async function assertNestedRecipeShopping(gramUnit) {

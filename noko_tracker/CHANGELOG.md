@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.74
+
+- Rezepte haben einen eigenen Eintrag unter „Stammdaten verwalten“. Die Lebensmittelliste blendet die zugehörigen Rezeptprodukte aus.
+
 ## 3.1.73
 
 - NokoTracker sendet Kalorien, Makros, offene ToDos und den nächsten Termin per Webhook an Home Assistant. Die Add-on-Konfiguration bestimmt das Profil für das Android-Widget.

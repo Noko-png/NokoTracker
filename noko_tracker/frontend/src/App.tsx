@@ -338,7 +338,7 @@ type InventoryForm = {
   carbs_per_100g: string;
 };
 
-type MasterDataTab = "foods" | "locations" | "units" | "groups" | "exercises" | "training";
+type MasterDataTab = "foods" | "recipes" | "locations" | "units" | "groups" | "exercises" | "training";
 
 type RecipeSort = "name" | "tag" | "servings" | "calories" | "calories-desc";
 
@@ -621,7 +621,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.73";
+const appVersion = "3.1.74";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -2500,6 +2500,25 @@ export default function App() {
     () => todoEvents.filter((event) => !event.is_completed),
     [todoEvents],
   );
+
+  const masterDataFoods = useMemo(() => {
+    const preparedFoodIds = new Set<number>();
+    // Older databases and recipe-only imports may lack the prepared-food link.
+    const recipesWithoutPreparedFood = new Set<string>();
+    for (const recipe of recipes) {
+      if (recipe.prepared_food_id != null) {
+        preparedFoodIds.add(recipe.prepared_food_id);
+      } else {
+        recipesWithoutPreparedFood.add(recipe.name);
+      }
+    }
+
+    return foods.filter((food) =>
+      !preparedFoodIds.has(food.id) &&
+      !(food.brand === "Zubereitet" && food.category === "Gericht" && recipesWithoutPreparedFood.has(food.name)),
+    );
+  }, [foods, recipes]);
+  const recipeMasterDataOpen = activePage === "masterData" && activeMasterDataTab === "recipes";
 
   const pageTitle =
     activePage === "masterData"
@@ -4665,7 +4684,7 @@ export default function App() {
           />
         )}
 
-        {activePage === "masterData" && (
+        {activePage === "masterData" && !recipeMasterDataOpen && (
           <section className="section master-data-main-section">
             {activeMasterDataTab === "exercises" ? (
               <TrainingExerciseMaster
@@ -4708,7 +4727,7 @@ export default function App() {
                 editingProductUnitId={editingProductUnitId}
                 editingStorageLocationId={editingStorageLocationId}
                 foodForm={foodForm}
-                foods={foods}
+                foods={masterDataFoods}
                 onCancelEditingFood={cancelEditingFood}
                 onCancelEditingProductGroup={cancelEditingProductGroup}
                 onCancelEditingProductUnit={cancelEditingProductUnit}
@@ -4751,7 +4770,7 @@ export default function App() {
           </section>
         )}
 
-        {activePage === "recipes" && (
+        {(activePage === "recipes" || recipeMasterDataOpen) && (
           <RecipesPage
             editingRecipeId={editingRecipeId}
             editorOpen={recipeEditorOpen}
@@ -4789,6 +4808,7 @@ export default function App() {
             recipeStepDraft={recipeStepDraft}
             recipeNutrition={recipeNutrition}
             recipes={recipes}
+            title={recipeMasterDataOpen ? "Rezepte" : "Gerichte"}
             userId={userId}
           />
         )}
@@ -9855,6 +9875,7 @@ function InventoryPage({
 
 const masterDataTabs: Array<{ id: MasterDataTab; label: string }> = [
   { id: "foods", label: "Lebensmittel" },
+  { id: "recipes", label: "Rezepte" },
   { id: "locations", label: "Standorte" },
   { id: "units", label: "Mengeneinheiten" },
   { id: "groups", label: "Produktgruppen" },
@@ -11704,6 +11725,7 @@ function RecipesPage({
   recipeStepDraft,
   recipeNutrition,
   recipes,
+  title,
   userId,
 }: {
   editingRecipeId: number | null;
@@ -11752,6 +11774,7 @@ function RecipesPage({
   recipeStepDraft: string;
   recipeNutrition: Record<number, RecipeNutrition>;
   recipes: Recipe[];
+  title: "Gerichte" | "Rezepte";
   userId: number;
 }) {
   const [recipeImportOpen, setRecipeImportOpen] = useState(false);
@@ -12567,9 +12590,9 @@ function RecipesPage({
         <div className="section-header">
           <div>
             <p className="eyebrow">
-              {visibleRecipes.length} von {recipes.length} Gerichten
+              {visibleRecipes.length} von {recipes.length} {title === "Rezepte" ? "Rezepten" : "Gerichten"}
             </p>
-            <h2>Gerichte</h2>
+            <h2>{title}</h2>
           </div>
           {canImportRecipes && (
             <button className="button secondary" onClick={() => setRecipeImportOpen(true)} type="button">
