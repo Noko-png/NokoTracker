@@ -1,5 +1,5 @@
 name: NokoTracker
-version: "3.1.74"
+version: "3.1.75"
 slug: noko_tracker
 description: Private Heim-ERP-App mit Vorrat, Rezepten, Mahlzeiten, Kalender und Einkaufsliste.
 url: https://github.com/Noko-png/NokoTracker
@@ -22,6 +22,7 @@ options:
   admin_username: ""
   widget_profile_name: ""
   widget_ha_url: http://homeassistant:8123
+  widget_ha_use_internal_host: false
   widget_timezone: Europe/Berlin
 schema:
   log_level: list(trace|debug|info|notice|warning|error|fatal)
@@ -30,5 +31,6 @@ schema:
   health_ha_token: password?
   widget_profile_name: str
   widget_ha_url: str
+  widget_ha_use_internal_host: bool
   widget_webhook_id: password?
   widget_timezone: str

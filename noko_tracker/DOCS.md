@@ -11,7 +11,8 @@ Dieses Add-on startet ein FastAPI-Backend auf Port `8000` und liefert das gebaut
 | `health_ha_url` | Optionale HTTPS-Basisadresse von Home Assistant, zum Beispiel `https://ha.example.org:8123`. Nur Host und gegebenenfalls Port angeben. |
 | `health_ha_token` | Optionaler langlebiger Home-Assistant-Zugriffstoken fuer das Health-Dashboard. |
 | `widget_profile_name` | Exakter Profilname aus NokoTracker unter **Einstellungen**. Ein leeres Feld schaltet den Widget-Versand ab. |
-| `widget_ha_url` | Basisadresse der HA-Instanz. Standard ist die interne Adresse `http://homeassistant:8123`. Bei HTTPS die lokal erreichbare HTTPS-Basisadresse ohne Pfad verwenden. |
+| `widget_ha_url` | Basisadresse der HA-Instanz ohne Add-on-Pfad. Standard ist `http://homeassistant:8123`. |
+| `widget_ha_use_internal_host` | Bei HTTPS direkt in Home Assistant Core verbindet sich das Add-on mit `true` über `homeassistant:8123`. Die HTTPS-Domain aus `widget_ha_url` gilt weiterhin für die Zertifikatsprüfung. Standard ist `false`. |
 | `widget_webhook_id` | Dieselbe geheime ID wie `nokotracker_widget_webhook_id` in der HA-`secrets.yaml`. |
 | `widget_timezone` | Zeitzone für den Tageswechsel und Kalender, standardmäßig `Europe/Berlin`. |
 
@@ -96,7 +97,12 @@ template:
           next_event: "{{ trigger.json.next_event or 'Kein Termin' }}"
 ```
 
-2. Unter **NokoTracker → Konfiguration** den Profilnamen in `widget_profile_name` und dieselbe geheime ID in `widget_webhook_id` eintragen. Wenn HA HTTPS nutzt, `widget_ha_url` auf die aus dem Add-on lokal erreichbare HTTPS-Basisadresse setzen. Die Verbindung prüft das Zertifikat. Speichern und NokoTracker neu starten.
+2. Unter **NokoTracker → Konfiguration** den Profilnamen in `widget_profile_name` und dieselbe geheime ID in `widget_webhook_id` eintragen. Die Adresse passend zur Installation wählen, speichern und das Add-on neu starten.
+
+   - Lauscht Home Assistant Core intern auf HTTP, verwende `http://homeassistant:8123`. Das gilt auch, wenn ein Reverse Proxy den HTTPS-Zugriff von außen bereitstellt.
+   - Lauscht Home Assistant Core selbst mit HTTPS auf Port 8123, verwende die HTTPS-Basisadresse, die zum Zertifikat passt, etwa `https://ha.example.org:8123`. Setze `widget_ha_use_internal_host: true`, um direkt über das interne Add-on-Netz zu verbinden. Die HTTPS-Zertifikatsprüfung bleibt aktiv.
+   - Ist die HTTPS-Adresse aus dem Add-on bereits lokal erreichbar, kann `widget_ha_use_internal_host` auf `false` bleiben.
+
 3. Sobald die Entität Werte hat, auf dem Android-Startbildschirm **Widgets → Home Assistant → Vorlage (Template)** öffnen und diese Vorlage einfügen. [Android-Template-Widget](https://companion.home-assistant.io/docs/integrations/android-widgets/#template)
 
 ```jinja

@@ -6,6 +6,8 @@ import json
 import logging
 import os
 import re
+import socket
+import ssl
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,7 +22,10 @@ from .widget_snapshot import read_widget_snapshot
 
 
 ADDON_OPTIONS_PATH = Path("/data/options.json")
-INTERNAL_HOME_ASSISTANT = "http://homeassistant:8123"
+INTERNAL_HA_HOST = "homeassistant"
+INTERNAL_HA_PORT = 8123
+INTERNAL_HOME_ASSISTANT = f"http://{INTERNAL_HA_HOST}:{INTERNAL_HA_PORT}"
+CONNECT_TIMEOUT = 5
 REFRESH_SECONDS = 30
 logger = logging.getLogger("uvicorn.error")
 
@@ -33,6 +38,22 @@ class WidgetWebhook:
     path: str = field(repr=False)
     profile_name: str
     timezone: str
+    use_internal_host: bool = False
+
+
+class InternalWidgetHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host: str, port: int | None):
+        self.tls_context = ssl.create_default_context()
+        super().__init__(host, port, timeout=CONNECT_TIMEOUT, context=self.tls_context)
+
+    def connect(self) -> None:
+        # Use the internal TCP address and verify TLS against the configured URL.
+        sock = socket.create_connection((INTERNAL_HA_HOST, INTERNAL_HA_PORT), self.timeout)
+        try:
+            self.sock = self.tls_context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
 
 
 def configured_webhook() -> WidgetWebhook | None:
@@ -78,10 +99,18 @@ def configured_webhook() -> WidgetWebhook | None:
         ):
             raise ValueError
     except ValueError:
-        logger.warning("Android-Widget: widget_ha_url muss eine HTTPS-Basisadresse oder die interne HA-Adresse sein.")
+        logger.warning("Android-Widget: widget_ha_url erwartet eine HTTPS-Adresse ohne Pfad oder http://homeassistant:8123.")
         return None
 
-    return WidgetWebhook(host, port, tls, f"/api/webhook/{webhook_id.strip()}", profile.strip(), timezone)
+    use_internal_host = options.get("widget_ha_use_internal_host", False)
+    if not isinstance(use_internal_host, bool):
+        logger.warning("Android-Widget: widget_ha_use_internal_host erwartet true oder false.")
+        return None
+
+    return WidgetWebhook(
+        host, port, tls, f"/api/webhook/{webhook_id.strip()}", profile.strip(), timezone,
+        use_internal_host=tls and use_internal_host,
+    )
 
 
 def send_snapshot(webhook: WidgetWebhook, snapshot: dict) -> int:
@@ -100,8 +129,11 @@ def send_snapshot(webhook: WidgetWebhook, snapshot: dict) -> int:
     }, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
     # http.client connects directly, checks HTTPS certificates and follows no redirects.
-    connection_type = http.client.HTTPSConnection if webhook.tls else http.client.HTTPConnection
-    connection = connection_type(webhook.host, webhook.port, timeout=5)
+    if webhook.use_internal_host:
+        connection = InternalWidgetHTTPSConnection(webhook.host, webhook.port)
+    else:
+        connection_type = http.client.HTTPSConnection if webhook.tls else http.client.HTTPConnection
+        connection = connection_type(webhook.host, webhook.port, timeout=CONNECT_TIMEOUT)
     try:
         connection.request("POST", webhook.path, body=payload, headers={"Content-Type": "application/json"})
         with connection.getresponse() as response:
@@ -125,6 +157,16 @@ async def update_widget(webhook: WidgetWebhook) -> str | None:
 
     try:
         status = await asyncio.to_thread(send_snapshot, webhook, snapshot)
+    except ssl.SSLCertVerificationError:
+        return "Das HTTPS-Zertifikat von Home Assistant konnte nicht geprüft werden. Prüfe Gültigkeit und Domain in widget_ha_url."
+    except ssl.SSLError:
+        return "TLS-Verbindungsaufbau fehlgeschlagen. Prüfe, ob Home Assistant am gewählten Ziel HTTPS anbietet."
+    except socket.gaierror:
+        return "Die HA-Adresse konnte nicht aufgelöst werden. Prüfe widget_ha_url und die DNS-Einstellungen."
+    except ConnectionRefusedError:
+        return "Home Assistant hat die Verbindung abgelehnt. Prüfe Adresse und Port in widget_ha_url."
+    except TimeoutError:
+        return "Die Verbindung zu Home Assistant hat das Zeitlimit erreicht. Prüfe den Netzwerkweg vom Add-on zu Home Assistant."
     except (OSError, ValueError, http.client.HTTPException):
         return "Home Assistant ist über widget_ha_url nicht erreichbar. Prüfe die Adresse und HTTPS-Verbindung."
     if not 200 <= status < 300:

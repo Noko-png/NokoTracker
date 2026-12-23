@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.75
+
+- Das Android-Widget kann Home Assistant bei direktem HTTPS über das interne Add-on-Netz erreichen. Die Zertifikatsprüfung verwendet den DNS-Namen der eingestellten HTTPS-Adresse. Das Log unterscheidet DNS-, Verbindungs- und Zertifikatsfehler.
+
 ## 3.1.74
 
 - Rezepte haben einen eigenen Eintrag unter „Stammdaten verwalten“. Die Lebensmittelliste blendet die zugehörigen Rezeptprodukte aus.

@@ -1,6 +1,8 @@
 import asyncio
 import json
 import os
+import socket
+import ssl
 import unittest
 from unittest.mock import patch
 
@@ -39,6 +41,8 @@ class WidgetRuntimeTest(unittest.IsolatedAsyncioTestCase):
         https = self.configured(widget_ha_url="https://ha.example.test:8123/", widget_timezone="Europe/Vienna")
         self.assertEqual((https.host, https.port, https.tls), ("ha.example.test", 8123, True))
         self.assertEqual(https.timezone, "Europe/Vienna")
+        self.assertFalse(https.use_internal_host)
+        self.assertFalse(self.configured(widget_ha_use_internal_host=True).use_internal_host)
         self.assertNotIn("test-key", repr(https))
 
     def test_invalid_destinations_do_not_log_the_webhook_id(self):
@@ -50,6 +54,7 @@ class WidgetRuntimeTest(unittest.IsolatedAsyncioTestCase):
             ):
                 with self.subTest(url=url):
                     self.assertIsNone(self.configured(widget_ha_url=url))
+            self.assertIsNone(self.configured(widget_ha_use_internal_host="false"))
             self.assertIsNone(self.configured(widget_webhook_id="../test-key"))
         self.assertNotIn("test-key", " ".join(logs.output))
 
@@ -68,6 +73,47 @@ class WidgetRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 "calories": 1680, "protein": 106.5, "carbs": 152.8, "fat": 56.0,
                 "open_todos": 2, "next_event": "23.12. 18:30 · Spätschicht",
             })
+
+    def test_internal_https_uses_local_address_and_verifies_configured_domain(self):
+        webhook = self.configured(
+            widget_ha_url="https://ha.example.test:4443",
+            widget_ha_use_internal_host=True,
+        )
+        with (
+            patch(f"{MODULE}.socket.create_connection") as connect,
+            patch.object(ssl.SSLContext, "wrap_socket", autospec=True) as wrap_socket,
+            patch(f"{MODULE}.http.client.HTTPSConnection.getresponse") as response,
+        ):
+            response.return_value.__enter__.return_value.status = 200
+            self.assertEqual(send_snapshot(webhook, self.snapshot), 200)
+            connect.assert_called_once_with(("homeassistant", 8123), 5)
+            context, raw_socket = wrap_socket.call_args.args
+            self.assertIs(raw_socket, connect.return_value)
+            self.assertTrue(context.check_hostname)
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertEqual(wrap_socket.call_args.kwargs, {"server_hostname": "ha.example.test"})
+            sent_headers = wrap_socket.return_value.sendall.call_args_list[0].args[0]
+            self.assertIn(b"Host: ha.example.test:4443\r\n", sent_headers)
+
+            wrap_socket.side_effect = ssl.SSLCertVerificationError
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                send_snapshot(webhook, self.snapshot)
+            connect.return_value.close.assert_called_once_with()
+
+    async def test_reports_distinct_network_failures_without_secrets(self):
+        webhook = self.configured()
+        with patch(f"{MODULE}.read_snapshot", return_value=self.snapshot):
+            for error, description in (
+                (socket.gaierror, "aufgelöst"),
+                (ConnectionRefusedError, "abgelehnt"),
+                (TimeoutError, "Zeitlimit"),
+                (ssl.SSLCertVerificationError, "Zertifikat"),
+                (ssl.SSLError, "TLS-Verbindungsaufbau"),
+            ):
+                with self.subTest(error=error), patch(f"{MODULE}.send_snapshot", side_effect=error(webhook.path)):
+                    message = await update_widget(webhook)
+                    self.assertIn(description, message)
+                    self.assertNotIn("test-key", message)
 
     async def test_only_sends_data_for_a_found_profile(self):
         webhook = self.configured()
