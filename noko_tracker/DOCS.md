@@ -74,7 +74,7 @@ Ohne HTTPS-Adresse und Token ist das Dashboard deaktiviert. Ein leerer Fund bei 
 
 ## Android-Widget
 
-1. In Home Assistant einen zufälligen Wert unter `nokotracker_widget_webhook_id` in der `secrets.yaml` speichern. Falls der Sensor `sensor.nokotracker_widget` schon eingerichtet ist, kann der vorhandene YAML-Block verwendet werden. Sonst diesen Eintrag in den `template:`-Block der HA-`configuration.yaml` aufnehmen und die Konfiguration laden. [Webhook-Sensoren](https://www.home-assistant.io/integrations/template/#trigger-based-sensor-and-binary-sensor-storing-webhook-information)
+1. In Home Assistant einen zufälligen Wert unter `nokotracker_widget_webhook_id` in der `secrets.yaml` speichern. Ist `sensor.nokotracker_widget` bereits eingerichtet, ergänze dort unter `attributes:` die Zeile für `calorie_goal` und entferne bei Bedarf `open_todos`. Für eine neue Einrichtung nimm diesen Eintrag in den `template:`-Block der HA-`configuration.yaml` auf. Lade anschließend die Template-Entitäten neu. [Webhook-Sensoren](https://www.home-assistant.io/integrations/template/#trigger-based-sensor-and-binary-sensor-storing-webhook-information)
 
 ```yaml
 template:
@@ -90,10 +90,10 @@ template:
         state: "{{ trigger.json.calories }}"
         unit_of_measurement: kcal
         attributes:
+          calorie_goal: "{{ trigger.json.get('calorie_goal') }}"
           protein: "{{ trigger.json.protein }}"
           carbs: "{{ trigger.json.carbs }}"
           fat: "{{ trigger.json.fat }}"
-          open_todos: "{{ trigger.json.open_todos }}"
           next_event: "{{ trigger.json.next_event or 'Kein Termin' }}"
 ```
 
@@ -103,21 +103,31 @@ template:
    - Lauscht Home Assistant Core selbst mit HTTPS auf Port 8123, verwende die HTTPS-Basisadresse, die zum Zertifikat passt, etwa `https://ha.example.org:8123`. Setze `widget_ha_use_internal_host: true`, um direkt über das interne Add-on-Netz zu verbinden. Die HTTPS-Zertifikatsprüfung bleibt aktiv.
    - Ist die HTTPS-Adresse aus dem Add-on bereits lokal erreichbar, kann `widget_ha_use_internal_host` auf `false` bleiben.
 
-3. Sobald die Entität Werte hat, auf dem Android-Startbildschirm **Widgets → Home Assistant → Vorlage (Template)** öffnen und diese Vorlage einfügen. [Android-Template-Widget](https://companion.home-assistant.io/docs/integrations/android-widgets/#template)
+3. Öffne in der Android-Companion-App **Einstellungen → Companion App → Widgets verwalten** und ersetze die Vorlage des bestehenden Widgets. Für ein neues Widget wähle auf dem Startbildschirm **Widgets → Home Assistant → Vorlage (Template)**. Setze `fallback_goal` auf dein Tagesziel, bis der Sensor das Profilziel von NokoTracker 3.1.76 oder neuer empfängt. [Android-Template-Widget](https://companion.home-assistant.io/docs/integrations/android-widgets/#template)
 
 ```jinja
 {% set s = 'sensor.nokotracker_widget' %}
+{% set fallback_goal = 2500 %}
 {% if has_value(s) %}
-<b>Heute · {{ states(s) }} kcal</b><br>
-Protein {{ state_attr(s, 'protein') }} g · KH {{ state_attr(s, 'carbs') }} g · Fett {{ state_attr(s, 'fat') }} g<br>
-Offene ToDos · {{ state_attr(s, 'open_todos') }}<br>
-Nächster Termin · {{ state_attr(s, 'next_event') | e }}
+{% set kcal = states(s) | float(0) | round | int %}
+{% set goal = state_attr(s, 'calorie_goal') | float(fallback_goal) %}
+<b>Heute · {{ kcal }}{% if goal > 0 %} / {{ goal | round | int }}{% endif %} kcal</b><br>
+{% if goal > 0 %}
+{% set progress = kcal / goal %}
+{% set filled = [12, (progress * 12) | int] | min %}
+<tt><font color="#3D94E1">{{ '█' * filled }}</font><font color="#8B93A1">{{ '░' * (12 - filled) }}</font></tt> <b>{{ (progress * 100) | round | int }} %</b><br>
+{% endif %}
+{% for label, attr in [('Protein', 'protein'), ('KH', 'carbs'), ('Fett', 'fat')] -%}
+{{ label }} {{ state_attr(s, attr) | float(0) | round(1) | string | replace('.', ',') }} g{{ ' · ' if not loop.last }}
+{%- endfor %}<br>
+<b>Nächster Termin</b><br>
+{{ (state_attr(s, 'next_event') or 'Kein Termin') | e }}
 {% else %}
 NokoTracker wartet auf Daten.
 {% endif %}
 ```
 
-Das Add-on sendet die Werte beim Start und anschließend etwa alle 30 Sekunden per JSON-POST. Kalorien, Makros und die Anzahl offener ToDos stammen aus dem ausgewählten Profil. Der nächste Termin enthält Titel und Zeitpunkt aus dem gemeinsamen Kalender. Serien und ICS-Termine werden bis zu 370 Tage im Voraus durchsucht. Unter Kalendergruppen kannst du Termine von der Dashboard-Anzeige ausnehmen.
+Das Add-on sendet die Werte beim Start und anschließend etwa alle 30 Sekunden per JSON-POST. Kalorien, Kalorienziel und Makros stammen aus dem ausgewählten Profil. Der nächste Termin enthält Titel und Zeitpunkt aus dem gemeinsamen Kalender. Serien und ICS-Termine werden bis zu 370 Tage im Voraus durchsucht. Unter Kalendergruppen kannst du Termine von der Dashboard-Anzeige ausnehmen.
 
 Bleibt der Zustand **Unbekannt**, prüfe die übereinstimmenden Webhook-IDs sowie die eingestellte HA-Adresse im Add-on. Für das Android-Widget genügt die bestehende Home-Assistant-Anmeldung. Die Werte sind als HA-Entität sichtbar und können in der HA-Historie gespeichert werden. Zum Abschalten `widget_profile_name` leeren und das Add-on neu starten.
 

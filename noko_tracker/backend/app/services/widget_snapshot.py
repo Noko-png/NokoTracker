@@ -217,6 +217,7 @@ def read_widget_snapshot(
     totals = nutrition["totals"]
     return {
         "calories": floor(totals["calories"] + 0.5),
+        "calorie_goal": nutrition["goals"]["calories"],
         "protein": totals["protein"],
         "carbs": totals["carbs"],
         "fat": totals["fat"],

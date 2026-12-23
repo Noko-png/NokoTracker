@@ -121,9 +121,11 @@ def send_snapshot(webhook: WidgetWebhook, snapshot: dict) -> int:
         event = f"{when} · {event}"
     payload = json.dumps({
         "calories": snapshot["calories"],
+        "calorie_goal": snapshot["calorie_goal"],
         "protein": snapshot["protein"],
         "carbs": snapshot["carbs"],
         "fat": snapshot["fat"],
+        # Older Home Assistant sensors still reference this attribute in their templates.
         "open_todos": snapshot["open_todos"],
         "next_event": event,
     }, ensure_ascii=False, allow_nan=False).encode("utf-8")

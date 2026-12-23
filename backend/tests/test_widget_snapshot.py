@@ -18,8 +18,8 @@ class WidgetSnapshotTest(unittest.TestCase):
         Base.metadata.create_all(self.engine)
         self.db = Session(self.engine)
         self.addCleanup(self.db.close)
-        self.profile = models.User(username="Lea")
-        self.other_profile = models.User(username="Kai")
+        self.profile = models.User(username="Lea", daily_calories=2200.5)
+        self.other_profile = models.User(username="Kai", daily_calories=2800)
         self.db.add_all([self.profile, self.other_profile])
 
     def read(self, now="2026-12-22T09:00:00+01:00", profile="Lea"):
@@ -67,6 +67,7 @@ class WidgetSnapshotTest(unittest.TestCase):
 
         self.assertEqual(self.read("2026-12-22T23:30:00+00:00"), {
             "calories": 455,
+            "calorie_goal": 2200.5,
             "protein": 24.5,
             "carbs": 41.25,
             "fat": 12.4,
@@ -168,7 +169,7 @@ class WidgetSnapshotTest(unittest.TestCase):
 
     def test_no_events_leave_calendar_values_empty(self):
         self.assertEqual(self.read(), {
-            "calories": 0, "protein": 0, "carbs": 0, "fat": 0,
+            "calories": 0, "calorie_goal": 2200.5, "protein": 0, "carbs": 0, "fat": 0,
             "open_todos": 0, "next_event": None,
             "next_event_at": None, "next_event_all_day": None,
         })

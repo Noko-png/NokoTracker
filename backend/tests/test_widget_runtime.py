@@ -20,7 +20,7 @@ class WidgetRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.options = self.enterContext(patch(f"{MODULE}.ADDON_OPTIONS_PATH"))
         self.settings = {"widget_profile_name": "Lea", "widget_webhook_id": "test-key"}
         self.snapshot = {
-            "calories": 1680, "protein": 106.5, "carbs": 152.8, "fat": 56.0,
+            "calories": 1680, "calorie_goal": 2350, "protein": 106.5, "carbs": 152.8, "fat": 56.0,
             "open_todos": 2, "next_event": "Spätschicht",
             "next_event_at": "2026-12-23T18:30:00+01:00", "next_event_all_day": False,
             "private_extra": "not for Home Assistant",
@@ -70,7 +70,7 @@ class WidgetRuntimeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.request.call_args.args, ("POST", "/api/webhook/test-key"))
             self.assertEqual(client.request.call_args.kwargs["headers"], {"Content-Type": "application/json"})
             self.assertEqual(json.loads(client.request.call_args.kwargs["body"]), {
-                "calories": 1680, "protein": 106.5, "carbs": 152.8, "fat": 56.0,
+                "calories": 1680, "calorie_goal": 2350, "protein": 106.5, "carbs": 152.8, "fat": 56.0,
                 "open_todos": 2, "next_event": "23.12. 18:30 · Spätschicht",
             })
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.76
+
+- Das Android-Widget erhält das Kalorienziel des ausgewählten Profils. Die neue Widget-Vorlage zeigt den Kalorienfortschritt als Balken und Prozentwert sowie Makros und den nächsten Termin.
+
 ## 3.1.75
 
 - Das Android-Widget kann Home Assistant bei direktem HTTPS über das interne Add-on-Netz erreichen. Die Zertifikatsprüfung verwendet den DNS-Namen der eingestellten HTTPS-Adresse. Das Log unterscheidet DNS-, Verbindungs- und Zertifikatsfehler.
