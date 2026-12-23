@@ -10,6 +10,10 @@ Dieses Add-on startet ein FastAPI-Backend auf Port `8000` und liefert das gebaut
 | `admin_username` | Exakter Home-Assistant-Anmeldename des NokoTracker-Administrators, nicht der Anzeigename. Ohne Eintrag gibt es keinen Administrator. |
 | `health_ha_url` | Optionale HTTPS-Basisadresse von Home Assistant, zum Beispiel `https://ha.example.org:8123`. Nur Host und gegebenenfalls Port angeben. |
 | `health_ha_token` | Optionaler langlebiger Home-Assistant-Zugriffstoken fuer das Health-Dashboard. |
+| `widget_profile_name` | Exakter Profilname aus NokoTracker unter **Einstellungen**. Ein leeres Feld schaltet den Widget-Versand ab. |
+| `widget_ha_url` | Basisadresse der HA-Instanz. Standard ist die interne Adresse `http://homeassistant:8123`. Bei HTTPS die lokal erreichbare HTTPS-Basisadresse ohne Pfad verwenden. |
+| `widget_webhook_id` | Dieselbe geheime ID wie `nokotracker_widget_webhook_id` in der HA-`secrets.yaml`. |
+| `widget_timezone` | Zeitzone für den Tageswechsel und Kalender, standardmäßig `Europe/Berlin`. |
 
 ## Einrichtung nach dem Update auf 3.1.9
 
@@ -66,6 +70,50 @@ Die Seite zeigt die letzten HA-Sensorwerte, keinen Echtzeitstream und keine voll
 Ab 3.1.21 ruft NokoTracker die HA-REST-API direkt per HTTPS auf und prueft das TLS-Zertifikat. Die Adresse muss aus dem Add-on-Container erreichbar sein. Die Anwendung laedt den Token aus der lokalen Add-on-Konfiguration und verwendet ihn ausschliesslich fuer `GET /api/states` auf der konfigurierten Adresse. Sie leitet die Anfrage weder ueber Umgebungs-Proxys noch ueber Weiterleitungen um. Der Token erbt die Rechte seines HA-Kontos. Er kann in Sicherungen der Add-on-Konfiguration enthalten sein. [Home Assistant REST-API](https://contributors.home-assistant.io/core/internals/rest-api/)
 
 Ohne HTTPS-Adresse und Token ist das Dashboard deaktiviert. Ein leerer Fund bei erfolgreicher Verbindung kann auf deaktivierte oder umbenannte Sensoren hindeuten.
+
+## Android-Widget
+
+1. In Home Assistant einen zufälligen Wert unter `nokotracker_widget_webhook_id` in der `secrets.yaml` speichern. Falls der Sensor `sensor.nokotracker_widget` schon eingerichtet ist, kann der vorhandene YAML-Block verwendet werden. Sonst diesen Eintrag in den `template:`-Block der HA-`configuration.yaml` aufnehmen und die Konfiguration laden. [Webhook-Sensoren](https://www.home-assistant.io/integrations/template/#trigger-based-sensor-and-binary-sensor-storing-webhook-information)
+
+```yaml
+template:
+  - triggers:
+      - trigger: webhook
+        webhook_id: !secret nokotracker_widget_webhook_id
+        allowed_methods: [POST]
+        local_only: true
+    sensor:
+      - name: NokoTracker Widget
+        unique_id: nokotracker_widget
+        default_entity_id: sensor.nokotracker_widget
+        state: "{{ trigger.json.calories }}"
+        unit_of_measurement: kcal
+        attributes:
+          protein: "{{ trigger.json.protein }}"
+          carbs: "{{ trigger.json.carbs }}"
+          fat: "{{ trigger.json.fat }}"
+          open_todos: "{{ trigger.json.open_todos }}"
+          next_event: "{{ trigger.json.next_event or 'Kein Termin' }}"
+```
+
+2. Unter **NokoTracker → Konfiguration** den Profilnamen in `widget_profile_name` und dieselbe geheime ID in `widget_webhook_id` eintragen. Wenn HA HTTPS nutzt, `widget_ha_url` auf die aus dem Add-on lokal erreichbare HTTPS-Basisadresse setzen. Die Verbindung prüft das Zertifikat. Speichern und NokoTracker neu starten.
+3. Sobald die Entität Werte hat, auf dem Android-Startbildschirm **Widgets → Home Assistant → Vorlage (Template)** öffnen und diese Vorlage einfügen. [Android-Template-Widget](https://companion.home-assistant.io/docs/integrations/android-widgets/#template)
+
+```jinja
+{% set s = 'sensor.nokotracker_widget' %}
+{% if has_value(s) %}
+<b>Heute · {{ states(s) }} kcal</b><br>
+Protein {{ state_attr(s, 'protein') }} g · KH {{ state_attr(s, 'carbs') }} g · Fett {{ state_attr(s, 'fat') }} g<br>
+Offene ToDos · {{ state_attr(s, 'open_todos') }}<br>
+Nächster Termin · {{ state_attr(s, 'next_event') | e }}
+{% else %}
+NokoTracker wartet auf Daten.
+{% endif %}
+```
+
+Das Add-on sendet die Werte beim Start und anschließend etwa alle 30 Sekunden per JSON-POST. Kalorien, Makros und die Anzahl offener ToDos stammen aus dem ausgewählten Profil. Der nächste Termin enthält Titel und Zeitpunkt aus dem gemeinsamen Kalender. Serien und ICS-Termine werden bis zu 370 Tage im Voraus durchsucht. Unter Kalendergruppen kannst du Termine von der Dashboard-Anzeige ausnehmen.
+
+Bleibt der Zustand **Unbekannt**, prüfe die übereinstimmenden Webhook-IDs sowie die eingestellte HA-Adresse im Add-on. Für das Android-Widget genügt die bestehende Home-Assistant-Anmeldung. Die Werte sind als HA-Entität sichtbar und können in der HA-Historie gespeichert werden. Zum Abschalten `widget_profile_name` leeren und das Add-on neu starten.
 
 ## Persistenz
 

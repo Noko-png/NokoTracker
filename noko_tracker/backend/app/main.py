@@ -12,6 +12,7 @@ from . import crud, models
 from .database import DATABASE_URL, SessionLocal, engine
 from .services.inventory_stock import repair_prepared_serving_units
 from .services.training_catalog import migrate_training_exercise_catalog
+from .services.widget_runtime import widget_lifespan
 from .security import LOCAL_FRONTEND_ORIGINS, install_security, migrate_security_schema
 from .routers import (
     backups,
@@ -981,11 +982,12 @@ ensure_default_user()
 app = FastAPI(
     title="Heim-ERP Backend",
     description="Backend API fuer ein privates Heim-ERP mit Kalender, Vorrat, Rezepten, Mahlzeiten und Einkaufsliste.",
-    version="3.1.72",
+    version="3.1.73",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
     redirect_slashes=False,
+    lifespan=widget_lifespan,
 )
 
 app.add_middleware(

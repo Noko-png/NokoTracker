@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.73
+
+- NokoTracker sendet Kalorien, Makros, offene ToDos und den nächsten Termin per Webhook an Home Assistant. Die Add-on-Konfiguration bestimmt das Profil für das Android-Widget.
+
 ## 3.1.72
 
 - Fehlen beim Zubereiten Zutaten, lässt sich die Einkaufsliste wahlweise um die Fehlmengen oder um den gesamten Zutatenbedarf des Rezepts ergänzen. Referenzierte Teilgerichte werden in Einzelzutaten aufgelöst.
