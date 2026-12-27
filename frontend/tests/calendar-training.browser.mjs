@@ -444,6 +444,11 @@ try {
 
     await clickText(".training-upcoming-item:nth-child(2)", "Training starten");
     await waitFor("!!document.querySelector('.training-calendar-link')");
+    assert.ok(await evaluate(`(() => {
+      const { top } = document.querySelector('.training-session-panel').getBoundingClientRect();
+      const headerBottom = document.querySelector('.mobile-app-bar').getBoundingClientRect().bottom;
+      return top >= headerBottom && top <= headerBottom + 20;
+    })()`), "Starting a training scrolls the session editor below the sticky mobile header");
     const sessionForm = "form.training-session-form";
     const exerciseGroup = sessionForm + " .training-set-group";
     const plannedExercise = planB.exercises[0];

@@ -736,14 +736,26 @@ async function assertNestedRecipeShopping(gramUnit) {
   await waitFor(`document.querySelector('.prepare-panel h2')?.textContent.includes(${JSON.stringify(main.name)})`);
 
   const choice = ".prepare-panel .prepare-shopping-choice";
+  const subrecipeChoice = ".prepare-panel .prepare-subrecipe-choice";
   const choiceButtons = `Array.from(document.querySelectorAll('${choice} button'), button => button.textContent.trim())`;
-  const openChoice = async () => {
+  const openSubrecipeChoice = async () => {
     await clickButton(".prepare-panel", "Gericht zubereiten");
+    await waitFor(`document.querySelector('${subrecipeChoice}')?.textContent.includes(${JSON.stringify(sauce.name)})`);
+  };
+  const openChoice = async () => {
+    await openSubrecipeChoice();
+    await clickButton(subrecipeChoice, "Vorhandenen Bestand verwenden");
     await waitFor(`${choiceButtons}.includes('Nur fehlende Zutaten') && ${choiceButtons}.includes('Alle Zutaten')`);
   };
   const foodIds = [tomatoes.id, onions.id, rice.id];
   const listedIngredients = (shopping) => shopping.filter(item => foodIds.includes(item.food_id))
     .map(item => [item.name, item.quantity, item.unit]).sort();
+
+  await openSubrecipeChoice();
+  await clickButton(subrecipeChoice, "Abbrechen");
+  await waitFor(`!document.querySelector('${subrecipeChoice}')`);
+  assert.equal((await request("/inventory")).find(item => item.id === storedSauce.id)?.quantity, 1);
+  assert.equal(await evaluate(`Boolean(document.querySelector('${choice}'))`), false);
 
   await openChoice();
   assert.deepEqual(listedIngredients(await request("/shopping-list")), []);
@@ -771,6 +783,20 @@ async function assertNestedRecipeShopping(gramUnit) {
   assert.equal(inventory.find(item => item.id === storedTomatoes.id)?.quantity, 30);
   assert.equal(inventory.find(item => item.id === storedRice.id)?.quantity, 110);
   assert.equal(inventory.some(item => item.food_id === main.prepared_food_id), false);
+
+  await request("/inventory", "POST", { name: tomatoes.name, food_id: tomatoes.id, quantity: 90, unit: "g" });
+  await request("/inventory", "POST", { name: onions.name, food_id: onions.id, quantity: 80, unit: "g" });
+  await openSubrecipeChoice();
+  await clickButton(subrecipeChoice, "Fehlende Teilgerichte direkt zubereiten");
+  await waitFor("document.querySelector('.prepare-stock-result.complete strong')?.textContent.trim() === '3 Portion eingelagert'");
+  const preparedInventory = await request("/inventory");
+  const stockFor = (foodId) => preparedInventory.filter(item => item.food_id === foodId)
+    .reduce((total, item) => total + item.quantity, 0);
+  assert.equal(stockFor(main.prepared_food_id), 3);
+  assert.equal(stockFor(sauce.prepared_food_id), 0);
+  assert.equal(stockFor(tomatoes.id), 0);
+  assert.equal(stockFor(onions.id), 0);
+  assert.equal(stockFor(rice.id), 20);
   await click('.prepare-panel [title="Schliessen"]');
 }
 
@@ -1495,7 +1521,7 @@ try {
     await assertRecipeDuplicationAndTimeFilter(food.id, width);
     console.log(`PASS ${width}px recipes: preparation and total times, drag-selectable calorie range, combined filters and independent copies`);
     await assertNestedRecipeShopping(unit);
-    console.log(`PASS ${width}px recipe shopping: cancel, missing quantities and all individual ingredients, including fully stocked items`);
+    console.log(`PASS ${width}px nested recipes: preparation choice, cancel, shopping and direct preparation of missing portions`);
   }
 } finally {
   await send("Page.navigate", { url: "about:blank" });

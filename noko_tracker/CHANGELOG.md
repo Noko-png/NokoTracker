@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.77
+
+- Beim Start eines geplanten Trainings scrollt die Ansicht direkt zur Trainingserfassung.
+- Fehlende Teilgerichte können beim Zubereiten eines Gerichts in der benötigten Menge mit zubereitet werden. Vorhandene Portionen fließen in die Berechnung ein. Die Einkaufsliste fasst gleiche Zutaten aus Haupt- und Teilgerichten zusammen.
+
 ## 3.1.76
 
 - Das Android-Widget erhält das Kalorienziel des ausgewählten Profils. Die neue Widget-Vorlage zeigt den Kalorienfortschritt als Balken und Prozentwert sowie Makros und den nächsten Termin.

@@ -78,10 +78,11 @@ import type {
   FormEvent,
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
+  RefObject,
   SetStateAction,
   TouchEvent as ReactTouchEvent,
 } from "react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   API_BASE_URL,
@@ -113,6 +114,7 @@ import {
   type ProductUnitUpdate,
   type Recipe,
   type RecipeIngredient,
+  type RecipePrepareOptions,
   type RecipePrepareResult,
   type RecipeNutrition,
   type RecipeShoppingListMode,
@@ -192,6 +194,7 @@ import {
   getProductGroups,
   getProductUnits,
   getRecipeNutrition,
+  getRecipePrepareOptions,
   getRecipes,
   getShoppingList,
   getStorageLocations,
@@ -621,7 +624,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.76";
+const appVersion = "3.1.77";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -2065,6 +2068,8 @@ export default function App() {
     );
   const [trainingScheduleBusy, setTrainingScheduleBusy] = useState(false);
   const trainingScheduleBusyRef = useRef(false);
+  const [scrollToTrainingEditor, setScrollToTrainingEditor] = useState(false);
+  const trainingEditorRef = useRef<HTMLElement>(null);
   const trainingSessionFormRef = useRef(trainingSessionForm);
   const trainingDraftKey = session
     ? `${trainingSessionDraftStorageKey}:${session.ha_user_id ?? "local"}:${userId}`
@@ -2310,6 +2315,12 @@ export default function App() {
     trainingPlans,
     trainingSessionForm.plan_id,
   ]);
+
+  useLayoutEffect(() => {
+    if (!scrollToTrainingEditor || activePage !== "training" || !trainingEditorRef.current) return;
+    trainingEditorRef.current.scrollIntoView({ block: "start" });
+    setScrollToTrainingEditor(false);
+  }, [activePage, scrollToTrainingEditor]);
 
   useEffect(() => {
     if (activeDraftKey.current !== trainingDraftKey) {
@@ -2936,10 +2947,11 @@ export default function App() {
 
   async function prepareRecipeFromInventory(
     recipeId: number,
+    prepareSubrecipes: boolean,
   ): Promise<RecipePrepareResult> {
     try {
       setApiError(null);
-      const result = await prepareRecipe(recipeId);
+      const result = await prepareRecipe(recipeId, prepareSubrecipes);
       await loadData();
       return result;
     } catch (error) {
@@ -3772,6 +3784,7 @@ export default function App() {
         calendar_occurrence_start_at: occurrenceStartAt,
       };
     });
+    setScrollToTrainingEditor(true);
   }
 
   function removeCalendarSeries(event: CalendarEvent, scope: CalendarDeletionScope) {
@@ -4861,6 +4874,7 @@ export default function App() {
             onSchedule={scheduleTrainingPlan}
           />
           <TrainingPage
+            editorRef={trainingEditorRef}
             exerciseDefinitions={trainingExerciseDefinitions}
             onDeleteSession={removeTrainingSession}
             onSessionFormChange={setTrainingSessionForm}
@@ -6110,6 +6124,7 @@ function TrainingPlanningPanel({
 }
 
 function TrainingPage({
+  editorRef,
   exerciseDefinitions,
   onDeleteSession,
   onSessionFormChange,
@@ -6119,6 +6134,7 @@ function TrainingPage({
   sessions,
   userId,
 }: {
+  editorRef: RefObject<HTMLElement>;
   exerciseDefinitions: TrainingExerciseDefinition[];
   onDeleteSession: (id: number) => void;
   onSessionFormChange: (value: TrainingSessionForm) => void;
@@ -6254,7 +6270,7 @@ function TrainingPage({
         </div>
       </section>
 
-      <section className="training-layout training-log-layout">
+      <section className="training-layout training-log-layout" ref={editorRef}>
         <div className="training-column wide">
           <Panel className="training-session-panel" title="Trainingseinheit erfassen">
             {sessionForm.calendar_event_id && <div className="training-calendar-link" role="status">
@@ -11758,7 +11774,7 @@ function RecipesPage({
   ) => void;
   onIngredientSubmit: (recipeId: number, event: FormEvent) => void;
   onPendingIngredientAmountChange: (tempId: string, quantity: string) => void;
-  onPrepareRecipe: (recipeId: number) => Promise<RecipePrepareResult>;
+  onPrepareRecipe: (recipeId: number, prepareSubrecipes: boolean) => Promise<RecipePrepareResult>;
   onSchedulePreparedRecipeServings: (
     result: RecipePrepareResult,
     startDate: string,
@@ -11805,6 +11821,7 @@ function RecipesPage({
   const [ingredientEditorOpen, setIngredientEditorOpen] = useState(false);
   const [preparingRecipeId, setPreparingRecipeId] = useState<number | null>(null);
   const [shoppingChoiceRecipeId, setShoppingChoiceRecipeId] = useState<number | null>(null);
+  const [subrecipeChoice, setSubrecipeChoice] = useState<(RecipePrepareOptions & { recipeId: number }) | null>(null);
   const stockActionInFlight = useRef(false);
   const [shoppingSyncResults, setShoppingSyncResults] = useState<
     Record<number, RecipeShoppingListSyncResult>
@@ -11897,6 +11914,7 @@ function RecipesPage({
   const preparingShoppingSyncResult =
     preparingRecipe === null ? null : shoppingSyncResults[preparingRecipe.id] ?? null;
   const preparingShoppingChoice = preparingRecipe !== null && shoppingChoiceRecipeId === preparingRecipe.id;
+  const preparingSubrecipeChoice = subrecipeChoice?.recipeId === preparingRecipe?.id ? subrecipeChoice : null;
   const preparingNeedsSubrecipes = preparingShoppingSyncResult?.requires_subrecipe_preparation;
   const preparingHasShortage = preparingNeedsSubrecipes || Boolean(preparingShoppingSyncResult?.missing.length);
   const preparingShoppingSyncing =
@@ -11943,10 +11961,11 @@ function RecipesPage({
     }
   }
 
-  async function prepareInventoryRecipe(recipeId: number) {
+  async function prepareInventoryRecipe(recipeId: number, prepareSubrecipes?: boolean) {
     if (stockActionInFlight.current) return;
     stockActionInFlight.current = true;
     setPreparingInventoryRecipeId(recipeId);
+    setSubrecipeChoice(null);
     setPlannedServingCount(0);
     setPrepareMessages((current) => {
       const next = { ...current };
@@ -11970,7 +11989,14 @@ function RecipesPage({
       return next;
     });
     try {
-      const result = await onPrepareRecipe(recipeId);
+      if (prepareSubrecipes === undefined) {
+        const options = await getRecipePrepareOptions(recipeId);
+        if (options.subrecipes.length > 0) {
+          setSubrecipeChoice({ recipeId, subrecipes: options.subrecipes });
+          return;
+        }
+      }
+      const result = await onPrepareRecipe(recipeId, prepareSubrecipes ?? false);
       setPrepareResults((current) => ({
         ...current,
         [recipeId]: result,
@@ -12016,6 +12042,7 @@ function RecipesPage({
   function openPreparingRecipe(recipeId: number) {
     setPreparingRecipeId(recipeId);
     setShoppingChoiceRecipeId(null);
+    setSubrecipeChoice(null);
     setPlannedServingCount(0);
     setShoppingSyncResults((current) => {
       if (!(recipeId in current)) {
@@ -12812,7 +12839,8 @@ function RecipesPage({
                     preparingRecipe.ingredients.length === 0 ||
                     preparingInventoryRecipeId !== null ||
                     shoppingSyncingRecipeId !== null ||
-                    preparingShoppingChoice
+                    preparingShoppingChoice ||
+                    preparingSubrecipeChoice !== null
                   }
                   onClick={() => void prepareInventoryRecipe(preparingRecipe.id)}
                   type="button"
@@ -12821,10 +12849,27 @@ function RecipesPage({
                   {preparingShoppingSyncing
                     ? "Einkaufsliste wird geschrieben"
                     : preparingInventoryBusy
-                      ? "Gericht wird gebucht"
+                      ? "Zubereitung läuft"
                       : "Gericht zubereiten"}
                 </button>
               </div>
+              {preparingSubrecipeChoice && (
+                <div className="prepare-stock-result prepare-subrecipe-choice" role="group" aria-label="Teilgerichte zubereiten">
+                  <strong>Sollen fehlende Teilgerichte direkt zubereitet werden?</strong>
+                  <p className="muted-line">{preparingSubrecipeChoice.subrecipes.map((recipe) => recipe.recipe_name).join(", ")}</p>
+                  <div className="prepare-stock-actions">
+                    <button className="button secondary" onClick={() => setSubrecipeChoice(null)} type="button">
+                      Abbrechen
+                    </button>
+                    <button className="button secondary" onClick={() => void prepareInventoryRecipe(preparingRecipe.id, false)} type="button">
+                      Vorhandenen Bestand verwenden
+                    </button>
+                    <button className="button primary" onClick={() => void prepareInventoryRecipe(preparingRecipe.id, true)} type="button">
+                      Fehlende Teilgerichte direkt zubereiten
+                    </button>
+                  </div>
+                </div>
+              )}
               {preparingMessage && (
                 <div className="prepare-stock-result missing" role="alert">
                   <div className="prepare-stock-result-head">
@@ -12924,7 +12969,7 @@ function RecipesPage({
                       ))}
                     </div>
                   )}
-                  {preparingNeedsSubrecipes && <p>Bereite fehlende Teilgerichte zuerst separat zu.</p>}
+                  {preparingNeedsSubrecipes && <p>Wähle beim Zubereiten aus, ob fehlende Teilgerichte direkt mit zubereitet werden sollen.</p>}
                 </div>
               )}
             </section>

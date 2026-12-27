@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -118,22 +118,22 @@ def open_shopping_item_for_ingredient(
     unit: str,
     inventory_items: list[models.InventoryItem],
 ) -> models.ShoppingListItem | None:
-    filters = [
-        models.ShoppingListItem.food_id == food.id,
-        func.lower(models.ShoppingListItem.name) == food.name.lower(),
+    item = models.ShoppingListItem
+    unlinked_matches = [
+        and_(item.inventory_item_id.is_(None), func.lower(item.name) == food.name.lower()),
     ]
     inventory_item_ids = [item.id for item in inventory_items]
     if inventory_item_ids:
-        filters.append(models.ShoppingListItem.inventory_item_id.in_(inventory_item_ids))
+        unlinked_matches.append(item.inventory_item_id.in_(inventory_item_ids))
 
-    return (
-        db.query(models.ShoppingListItem)
-        .filter(models.ShoppingListItem.is_checked.is_(False))
-        .filter(func.lower(models.ShoppingListItem.unit) == normalized_unit(unit))
-        .filter(or_(*filters))
-        .order_by(models.ShoppingListItem.id)
-        .first()
+    matches = (
+        db.query(item)
+        .filter(item.is_checked.is_(False), func.lower(item.unit) == normalized_unit(unit))
+        .filter(or_(item.food_id == food.id, and_(item.food_id.is_(None), or_(*unlinked_matches))))
+        .order_by(item.food_id.is_(None), item.inventory_item_id.is_(None), item.id)
     )
+    # A line linked by an earlier ingredient may still appear unlinked in SQL.
+    return next((match for match in matches if match.food_id in (None, food.id)), None)
 
 
 def merge_recipe_quantity_into_shopping_item(
@@ -172,23 +172,33 @@ def recipe_ingredient_requirements(recipe: models.Recipe) -> list[dict]:
 
 
 @dataclass
-class RecipeShoppingRequirement:
+class RecipeRequirement:
     food: models.Food
     unit: str
     grams: float
+    prepared: bool
 
 
 def inventory_amount_in_grams(items: list[models.InventoryItem]) -> float:
     return normalized_quantity(sum(amount_in_grams(item, item.quantity, item.unit) for item in items))
 
 
-def recipe_shopping_requirements(
+def source_recipe_for_food(db: Session, food_id: int) -> models.Recipe | None:
+    return (
+        db.query(models.Recipe)
+        .filter(models.Recipe.prepared_food_id == food_id)
+        .order_by(models.Recipe.is_archived, models.Recipe.id)
+        .first()
+    )
+
+
+def plan_recipe_requirements(
     db: Session,
     recipe: models.Recipe,
     *,
     credit_prepared_stock: bool = True,
-) -> tuple[list[RecipeShoppingRequirement], bool]:
-    totals: dict[int, RecipeShoppingRequirement] = {}
+) -> tuple[list[RecipeRequirement], bool]:
+    totals: dict[int, RecipeRequirement] = {}
     source_recipes: dict[int, models.Recipe | None] = {}
     remaining_prepared_stock: dict[int, float] = {}
     requires_subrecipe_preparation = False
@@ -204,40 +214,34 @@ def recipe_shopping_requirements(
                 raise HTTPException(422, "Die benötigte Zutatenmenge ist zu groß.")
 
             if food.id not in source_recipes:
-                source_recipes[food.id] = (
-                    db.query(models.Recipe)
-                    .filter(models.Recipe.prepared_food_id == food.id)
-                    .order_by(models.Recipe.is_archived, models.Recipe.id)
-                    .first()
-                )
+                source_recipes[food.id] = source_recipe_for_food(db, food.id)
             subrecipe = source_recipes[food.id]
-            if subrecipe is None:
-                total = totals.setdefault(food.id, RecipeShoppingRequirement(food, unit, 0.0))
+            if subrecipe is not None:
+                used_grams = 0.0
+                if credit_prepared_stock:
+                    if food.id not in remaining_prepared_stock:
+                        remaining_prepared_stock[food.id] = inventory_amount_in_grams(matching_inventory_items(db, food.id))
+                    available_grams = remaining_prepared_stock[food.id]
+                    used_grams = min(available_grams, grams)
+                    remaining_prepared_stock[food.id] = available_grams - used_grams
+                missing_grams = grams - used_grams
+                if missing_grams > stock.EPSILON:
+                    if subrecipe.id in ancestors:
+                        raise HTTPException(422, f"Rezept-Zyklus erkannt: „{subrecipe.name}“ wird über sich selbst benötigt.")
+                    if not subrecipe.ingredients:
+                        raise HTTPException(422, f"Für „{subrecipe.name}“ sind keine Zutaten hinterlegt.")
+                    batch_grams = nutrition_service.food_amount_in_grams(food, subrecipe.servings, "Portion")
+                    if not math.isfinite(batch_grams) or batch_grams <= 0:
+                        raise HTTPException(422, f"Die Portionsmenge von „{subrecipe.name}“ ist ungültig.")
+                    requires_subrecipe_preparation = True
+                    pending.append((subrecipe, missing_grams / batch_grams, (*ancestors, subrecipe.id)))
+                grams = used_grams
+
+            if grams > 0:
+                total = totals.setdefault(food.id, RecipeRequirement(food, unit, 0.0, prepared=subrecipe is not None))
                 total.grams += grams
                 if not math.isfinite(total.grams):
                     raise HTTPException(422, "Die benötigte Zutatenmenge ist zu groß.")
-                continue
-
-            subrecipe_grams = grams
-            if credit_prepared_stock:
-                if food.id not in remaining_prepared_stock:
-                    remaining_prepared_stock[food.id] = inventory_amount_in_grams(matching_inventory_items(db, food.id))
-                available_grams = remaining_prepared_stock[food.id]
-                remaining_prepared_stock[food.id] = max(0.0, available_grams - grams)
-                subrecipe_grams = normalized_quantity(grams - available_grams)
-            if subrecipe_grams <= 0.000001:
-                continue
-
-            if subrecipe.id in ancestors:
-                raise HTTPException(422, f"Rezept-Zyklus erkannt: „{subrecipe.name}“ wird über sich selbst benötigt.")
-            if not subrecipe.ingredients:
-                raise HTTPException(422, f"Für „{subrecipe.name}“ sind keine Zutaten zum Einkaufen hinterlegt.")
-
-            batch_grams = nutrition_service.food_amount_in_grams(food, subrecipe.servings, "Portion")
-            if not math.isfinite(batch_grams) or batch_grams <= 0:
-                raise HTTPException(422, f"Die Portionsmenge von „{subrecipe.name}“ ist ungültig.")
-            requires_subrecipe_preparation = True
-            pending.append((subrecipe, subrecipe_grams / batch_grams, (*ancestors, subrecipe.id)))
 
     return list(totals.values()), requires_subrecipe_preparation
 
@@ -472,9 +476,10 @@ def sync_missing_recipe_ingredients_to_shopping_list(
 ):
     recipe = get_recipe_or_404(db, recipe_id)
     mode = sync_in.mode if sync_in is not None else "missing"
-    missing_requirements, requires_subrecipe_preparation = recipe_shopping_requirements(db, recipe)
+    planned, requires_subrecipe_preparation = plan_recipe_requirements(db, recipe)
+    missing_requirements = [row for row in planned if not row.prepared]
     requirements = (
-        recipe_shopping_requirements(db, recipe, credit_prepared_stock=False)[0]
+        plan_recipe_requirements(db, recipe, credit_prepared_stock=False)[0]
         if mode == "all" else missing_requirements
     )
     remaining_requirements = {requirement.food.id: requirement.grams for requirement in missing_requirements}
@@ -564,6 +569,18 @@ def sync_missing_recipe_ingredients_to_shopping_list(
     }
 
 
+@router.get("/{recipe_id}/prepare-options", response_model=schemas.RecipePrepareOptions)
+def recipe_prepare_options(recipe_id: int, db: Session = Depends(get_db)):
+    recipe = get_recipe_or_404(db, recipe_id)
+    food_ids = dict.fromkeys(ingredient.food_id for ingredient in recipe.ingredients)
+    subrecipes = []
+    for food_id in food_ids:
+        subrecipe = source_recipe_for_food(db, food_id)
+        if subrecipe is not None:
+            subrecipes.append({"recipe_id": subrecipe.id, "recipe_name": subrecipe.name})
+    return {"subrecipes": subrecipes}
+
+
 @router.post(
     "/{recipe_id}/prepare",
     response_model=schemas.RecipePrepareResult,
@@ -576,14 +593,23 @@ def prepare_recipe_from_inventory(
 ):
     recipe = get_recipe_or_404(db, recipe_id)
     request = prepare_in or schemas.RecipePrepareRequest()
-    requirements = recipe_ingredient_requirements(recipe)
-    if not requirements:
+    if not recipe.ingredients:
         raise HTTPException(
             status_code=422,
             detail="Gericht kann ohne Zutaten nicht zubereitet werden",
         )
 
     try:
+        if request.prepare_subrecipes:
+            planned, _ = plan_recipe_requirements(db, recipe)
+            # Missing portions go straight into the parent dish. Deduct their raw
+            # ingredients and any existing prepared portions in one transaction.
+            requirements = [
+                {"food": row.food, "quantity": quantity_in_unit(row.food, row.grams, row.unit), "unit": row.unit}
+                for row in planned
+            ]
+        else:
+            requirements = recipe_ingredient_requirements(recipe)
         consumed, _deductions = stock.deduct_inventory(db, requirements)
 
         product_unit = crud.get_or_create_product_unit(db, "Portion")

@@ -391,6 +391,10 @@ export type RecipePrepareConsumedIngredient = {
   unit: string;
 };
 
+export type RecipePrepareOptions = {
+  subrecipes: { recipe_id: number; recipe_name: string }[];
+};
+
 export type RecipePrepareResult = {
   recipe_id: number;
   recipe_name: string;
@@ -1150,10 +1154,14 @@ export function syncRecipeShoppingList(recipeId: number, mode: RecipeShoppingLis
   );
 }
 
-export function prepareRecipe(recipeId: number) {
+export function getRecipePrepareOptions(recipeId: number) {
+  return request<RecipePrepareOptions>(`/recipes/${recipeId}/prepare-options`);
+}
+
+export function prepareRecipe(recipeId: number, prepareSubrecipes = false) {
   return request<RecipePrepareResult>(`/recipes/${recipeId}/prepare`, {
     method: "POST",
-    body: {},
+    body: { prepare_subrecipes: prepareSubrecipes },
   });
 }
 

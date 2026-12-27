@@ -1325,6 +1325,7 @@ button {
 
 .training-log-layout {
   grid-template-columns: minmax(0, 1fr);
+  scroll-margin-block-start: calc(var(--mobile-menu-top, 0px) + 12px);
 }
 
 .training-planning-layout,

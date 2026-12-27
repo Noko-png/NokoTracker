@@ -520,6 +520,97 @@ class InventoryMergingTest(unittest.TestCase):
         self.call("POST", prepare_path, status=201)
         self.assertEqual(self.call("GET", f'/inventory/{child_stock["id"]}')["quantity"], 1)
 
+    def test_recipe_shopping_keeps_same_name_ingredients_with_different_food_ids_separate(self):
+        def database():
+            with Session(self.engine, autoflush=False) as db:
+                yield db
+
+        self.app.dependency_overrides[get_db] = database
+        first, second = [
+            self.call("POST", "/foods", {
+                "name": "Joghurt", "brand": brand, "product_unit_id": self.gram["id"],
+                "serving_size": 1, "serving_unit": "g",
+            }, status=201)
+            for brand in ("Erste Marke", "Zweite Marke")
+        ]
+        child = self.call("POST", "/recipes", {
+            "name": "Joghurtdressing",
+            "ingredients": [{"food_id": second["id"], "quantity": 120, "unit": "g"}],
+        }, status=201)
+        main = self.call("POST", "/recipes", {
+            "name": "Salat",
+            "ingredients": [
+                {"food_id": first["id"], "quantity": 30, "unit": "g"},
+                {"food_id": child["prepared_food_id"], "quantity": 1, "unit": "Portion"},
+                {"food_id": second["id"], "quantity": 20, "unit": "g"},
+            ],
+        }, status=201)
+        manual_item = self.call("POST", "/shopping-list", {
+            "name": "Joghurt", "quantity": 5, "unit": "g",
+        }, status=201)
+
+        self.call("POST", f'/recipes/{main["id"]}/sync-shopping-list')
+
+        items = self.call("GET", "/shopping-list")
+        self.assertCountEqual(
+            [(row["food_id"], row["quantity"]) for row in items],
+            [(first["id"], 35), (second["id"], 140)],
+        )
+        self.assertEqual(next(row["id"] for row in items if row["food_id"] == first["id"]), manual_item["id"])
+
+    def test_preparing_nested_recipes_credits_existing_portions_and_only_books_the_parent(self):
+        tomato = self.call("POST", "/foods", {
+            "name": "Tomate", "product_unit_id": self.gram["id"], "serving_size": 1, "serving_unit": "g",
+        }, status=201)
+        base = self.call("POST", "/recipes", {
+            "name": "Teig", "servings": 2,
+            "ingredients": [{"food_id": self.food["id"], "quantity": 200, "unit": "g"}],
+        }, status=201)
+        sauce = self.call("POST", "/recipes", {
+            "name": "Füllung", "servings": 4, "ingredients": [
+                {"food_id": base["prepared_food_id"], "quantity": 2, "unit": "Portion"},
+                {"food_id": tomato["id"], "quantity": 200, "unit": "g"},
+            ],
+        }, status=201)
+        main = self.call("POST", "/recipes", {
+            "name": "Gefüllte Rollen", "servings": 3, "ingredients": [
+                {"food_id": sauce["prepared_food_id"], "quantity": 3, "unit": "Portion"},
+                {"food_id": base["prepared_food_id"], "quantity": 1, "unit": "Portion"},
+                {"food_id": self.food["id"], "quantity": 50, "unit": "g"},
+            ],
+        }, status=201)
+        sauce_stock = self.store(1, "Portion", name=sauce["name"], food_id=sauce["prepared_food_id"])
+        base_stock = self.store(1.5, "Portion", name=base["name"], food_id=base["prepared_food_id"])
+        flour_stock = self.store(90, "g")
+        tomato_stock = self.store(100, "g", name=tomato["name"], food_id=tomato["id"])
+        self.call("DELETE", f'/recipes/{base["id"]}?keep_reference=true', status=204)
+        before = self.call("GET", "/inventory")
+
+        options = self.call("GET", f'/recipes/{main["id"]}/prepare-options')
+        self.assertEqual(options["subrecipes"], [
+            {"recipe_id": sauce["id"], "recipe_name": sauce["name"]},
+            {"recipe_id": base["id"], "recipe_name": base["name"]},
+        ])
+        prepare_path = f'/recipes/{main["id"]}/prepare'
+        self.call("POST", prepare_path, {"prepare_subrecipes": False}, status=422)
+        shortage = self.call("POST", prepare_path, {"prepare_subrecipes": True}, status=422)
+        self.assertEqual(shortage["detail"], "Nicht genug Bestand: Mehl")
+        self.assertEqual(self.call("GET", "/inventory"), before)
+
+        shopping = self.call("POST", f'/recipes/{main["id"]}/sync-shopping-list')
+        self.assertEqual([(row["food_id"], row["missing_quantity"]) for row in shopping["missing"]], [
+            (self.food["id"], 10),
+        ])
+        self.store(10, "g")
+        result = self.call("POST", prepare_path, {"prepare_subrecipes": True}, status=201)
+        self.assertEqual(result["prepared_quantity"], 3)
+        self.assertEqual(result["inventory_item"]["food_id"], main["prepared_food_id"])
+        remaining = {row["id"]: row["quantity"] for row in self.call("GET", "/inventory")}
+        self.assertEqual(remaining, {
+            sauce_stock["id"]: 0, base_stock["id"]: 0, flour_stock["id"]: 0,
+            tomato_stock["id"]: 0, result["inventory_item"]["id"]: 3,
+        })
+
     def test_recipe_shopping_rejects_a_cycle_without_changing_list_or_stock(self):
         first = self.call("POST", "/recipes", {
             "name": "Teig A",
@@ -543,6 +634,8 @@ class InventoryMergingTest(unittest.TestCase):
 
         failed = self.call("POST", f'/recipes/{first["id"]}/sync-shopping-list', status=422)
         self.assertIn("Teig", failed["detail"])
+        failed_prepare = self.call("POST", f'/recipes/{first["id"]}/prepare', {"prepare_subrecipes": True}, status=422)
+        self.assertIn("Rezept-Zyklus", failed_prepare["detail"])
         self.assertEqual(self.call("GET", "/shopping-list"), [purchase])
         self.assertEqual(self.call("GET", "/inventory"), before)
 

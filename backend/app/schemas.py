@@ -1442,6 +1442,16 @@ class RecipeShoppingListSyncRead(BaseModel):
 class RecipePrepareRequest(BaseModel):
     purchase_date: date = Field(default_factory=date.today)
     storage_location: Optional[str] = Field(None, max_length=120)
+    prepare_subrecipes: bool = False
+
+
+class RecipePrepareSubrecipe(BaseModel):
+    recipe_id: int
+    recipe_name: str
+
+
+class RecipePrepareOptions(BaseModel):
+    subrecipes: list[RecipePrepareSubrecipe]
 
 
 class RecipePrepareConsumedIngredient(BaseModel):
