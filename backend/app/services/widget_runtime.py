@@ -123,8 +123,11 @@ def send_snapshot(webhook: WidgetWebhook, snapshot: dict) -> int:
         "calories": snapshot["calories"],
         "calorie_goal": snapshot["calorie_goal"],
         "protein": snapshot["protein"],
+        "protein_goal": snapshot["protein_goal"],
         "carbs": snapshot["carbs"],
+        "carbs_goal": snapshot["carbs_goal"],
         "fat": snapshot["fat"],
+        "fat_goal": snapshot["fat_goal"],
         # Older Home Assistant sensors still reference this attribute in their templates.
         "open_todos": snapshot["open_todos"],
         "next_event": event,

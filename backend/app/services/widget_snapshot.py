@@ -215,12 +215,16 @@ def read_widget_snapshot(
         native.extend(_native_occurrences(event, local_now, horizon, zone, profile_id))
     selected, start = _next_calendar_event(native, imported, now.astimezone(timezone.utc), zone)
     totals = nutrition["totals"]
+    goals = nutrition["goals"]
     return {
         "calories": floor(totals["calories"] + 0.5),
-        "calorie_goal": nutrition["goals"]["calories"],
+        "calorie_goal": goals["calories"],
         "protein": totals["protein"],
+        "protein_goal": goals["protein"],
         "carbs": totals["carbs"],
+        "carbs_goal": goals["carbs"],
         "fat": totals["fat"],
+        "fat_goal": goals["fat"],
         "open_todos": open_todos,
         "next_event": selected.title[:255] if selected else None,
         "next_event_at": start.astimezone(zone).isoformat() if start else None,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.78
+
+- Die Android-Widget-Vorlage zeigt Kalorien, Protein, Fett und Kohlenhydrate mit eigenen Fortschrittsbalken und Profilzielen. Der nächste Termin steht unter den Nährwerten.
+
 ## 3.1.77
 
 - Beim Start eines geplanten Trainings scrollt die Ansicht direkt zur Trainingserfassung.
