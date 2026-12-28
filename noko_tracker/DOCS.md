@@ -106,11 +106,13 @@ template:
    - Lauscht Home Assistant Core selbst mit HTTPS auf Port 8123, verwende die HTTPS-Basisadresse, die zum Zertifikat passt, etwa `https://ha.example.org:8123`. Setze `widget_ha_use_internal_host: true`, um direkt über das interne Add-on-Netz zu verbinden. Die HTTPS-Zertifikatsprüfung bleibt aktiv.
    - Ist die HTTPS-Adresse aus dem Add-on bereits lokal erreichbar, kann `widget_ha_use_internal_host` auf `false` bleiben.
 
-3. Öffne in der Android-Companion-App **Einstellungen → Companion App → Widgets verwalten** und ersetze die Vorlage des bestehenden Widgets. Für ein neues Widget wähle auf dem Startbildschirm **Widgets → Home Assistant → Vorlage (Template)**. Die Makroziele kommen ab NokoTracker 3.1.78 aus dem Profil. Passe die Widget-Größe so an, dass alle vier Balken und der Termin Platz haben. [Android-Template-Widget](https://companion.home-assistant.io/docs/integrations/android-widgets/#template)
+3. Öffne in der Android-Companion-App **Einstellungen → Companion App → Widgets verwalten** und ersetze die Vorlage des bestehenden Widgets. Für ein neues Widget wähle auf dem Startbildschirm **Widgets → Home Assistant → Vorlage (Template)**. Die Makroziele kommen ab NokoTracker 3.1.78 aus dem Profil. Die vier Ziele müssen auch in den oben gezeigten Sensorattributen stehen. Fehlt ein Ziel, zeigt die Vorlage unter dem leeren Balken „Ziel fehlt“ an. [Android-Template-Widget](https://companion.home-assistant.io/docs/integrations/android-widgets/#template)
+
+Die Vorlage verwendet durchgehende Blockzeichen. Stelle `breite` auf die Zeichenanzahl ein, die bei deiner Widget- und Schriftgröße in eine Zeile passt. Sie bestimmt zugleich die Breite der Wertespalte. Das Standard-Template-Widget legt die vertikale Zentrierung im Layout der Companion-App fest. Die Jinja-Vorlage kann die automatische Balkenbreite und die obere Ausrichtung daher nicht steuern. Die Absatzangabe `text-align: start` richtet die Zeilen horizontal aus. [Companion-Widget-Layout](https://github.com/home-assistant/android/blob/main/app/src/main/res/layout/widget_template.xml)
 
 ```jinja
 {%- set s = 'sensor.nokotracker_widget' -%}
-{%- set width = 28 -%}
+{%- set breite = 36 -%}
 {%- if has_value(s) -%}
 <p style="text-align: start">
 {%- for label, value, target, unit in [
@@ -126,12 +128,13 @@ template:
     {%- set reading = reading ~ ' / ' ~ (goal | round | int) -%}
   {%- endif -%}
   {%- set reading = reading ~ ' ' ~ unit -%}
-  {%- set gap = [width - (label | length) - (reading | length), 2] | max -%}
+  {%- set gap = [breite - (label | length) - (reading | length), 2] | max -%}
   <tt><b><font color="#B8C7FF">{{ label }}</font>{{ '\u00a0' * gap }}{{ reading | replace(' ', '\u00a0') }}</b></tt><br>
-  {%- if goal > 0 -%}
-    {%- set progress = [[amount / goal, 0] | max, 1] | min -%}
-    {%- set filled = (progress * width) | int -%}
-    <tt><font color="#B8C7FF">{{ '━' * filled }}</font><font color="#556492">{{ '━' * (width - filled) }}</font></tt><br>
+  {%- set progress = [[amount / goal, 0] | max, 1] | min if goal > 0 else 0 -%}
+  {%- set filled = (progress * breite) | int -%}
+  <tt><font color="#B8C7FF">{{ '█' * filled }}</font><font color="#556492">{{ '█' * (breite - filled) }}</font></tt><br>
+  {%- if goal <= 0 -%}
+    <small>Ziel fehlt</small><br>
   {%- endif -%}
 {%- endfor -%}
 <br><b>Nächster Termin</b><br>{{ (state_attr(s, 'next_event') or 'Kein Termin') | e }}</p>
