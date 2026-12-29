@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.80
+
+- Im Beta-Bereich lässt sich aus sieben abgeschlossenen Ernährungstagen und dem Trendgewicht ein Kalorienziel schätzen. Zielgewicht und Zieldatum bestimmen das tägliche Defizit oder den Überschuss. Die Übernahme aktualisiert das Kalorienziel und die daraus berechneten Makroziele des Profils.
+- Eine zweite Beta-Karte zeigt Waagen- und Trendgewicht als Verlauf und Tabelle. Importierte Trendwerte bleiben als eigene Messreihe erhalten.
+
 ## 3.1.79
 
 - Der EAN-Scanner öffnet sich direkt aus dem Eintragsmenü des Kalorientrackers.

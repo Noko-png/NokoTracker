@@ -57,6 +57,8 @@ def migrate_sqlite_user_schema() -> None:
         "protein_percent": "ALTER TABLE users ADD COLUMN protein_percent FLOAT NOT NULL DEFAULT 25",
         "fat_percent": "ALTER TABLE users ADD COLUMN fat_percent FLOAT NOT NULL DEFAULT 30",
         "carbs_percent": "ALTER TABLE users ADD COLUMN carbs_percent FLOAT NOT NULL DEFAULT 45",
+        "target_weight_kg": "ALTER TABLE users ADD COLUMN target_weight_kg FLOAT",
+        "target_weight_date": "ALTER TABLE users ADD COLUMN target_weight_date DATE",
     }
 
     if {"id", "username", "password"}.issubset(columns):
@@ -90,7 +92,9 @@ def migrate_sqlite_user_schema() -> None:
                 "daily_calories FLOAT NOT NULL DEFAULT 2500, "
                 "protein_percent FLOAT NOT NULL DEFAULT 25, "
                 "fat_percent FLOAT NOT NULL DEFAULT 30, "
-                "carbs_percent FLOAT NOT NULL DEFAULT 45"
+                "carbs_percent FLOAT NOT NULL DEFAULT 45, "
+                "target_weight_kg FLOAT, "
+                "target_weight_date DATE"
                 ")"
             )
         )
@@ -982,7 +986,7 @@ ensure_default_user()
 app = FastAPI(
     title="Heim-ERP Backend",
     description="Backend API fuer ein privates Heim-ERP mit Kalender, Vorrat, Rezepten, Mahlzeiten und Einkaufsliste.",
-    version="3.1.79",
+    version="3.1.80",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,

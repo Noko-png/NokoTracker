@@ -42,6 +42,8 @@ class User(Base):
     protein_percent = Column(Float, default=25.0, nullable=False)
     fat_percent = Column(Float, default=30.0, nullable=False)
     carbs_percent = Column(Float, default=45.0, nullable=False)
+    target_weight_kg = Column(Float, nullable=True)
+    target_weight_date = Column(Date, nullable=True)
 
     calendar_events = relationship(
         "CalendarEvent",
@@ -595,6 +597,20 @@ class WeightEntry(TimestampMixin, Base):
 
     __table_args__ = (
         CheckConstraint("weight_kg > 0", name="ck_weight_entries_weight_positive"),
+    )
+
+
+class WeightTrendEntry(Base):
+    __tablename__ = "weight_trend_entries"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    day = Column(Date, nullable=False)
+    weight_kg = Column(Float, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "day", name="uq_weight_trend_user_day"),
+        CheckConstraint("weight_kg > 0", name="ck_weight_trend_positive"),
     )
 
 

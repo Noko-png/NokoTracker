@@ -82,12 +82,63 @@ async function openMobileMenu() {
     await click('.mobile-app-bar .mobile-menu-button');
   }
 }
+
+async function seedEnergyBalance() {
+  async function post(path, body) {
+    const response = await fetch(`${api}${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.ok(response.ok, await response.text());
+  }
+  const dateAtOffset = (offset) => {
+    const day = new Date();
+    day.setDate(day.getDate() + offset);
+    return day.toLocaleDateString('sv-SE');
+  };
+  for (let offset = -13; offset <= 0; offset++) {
+    const date = dateAtOffset(offset);
+    await post('/weight-entries', { user_id: 1, measured_at: `${date}T08:00:00`, weight_kg: 80 });
+    if (offset >= -7 && offset < 0) {
+      await post('/meals/logs', {
+        user_id: 1, eaten_at: `${date}T12:00:00`, quick_add_name: 'Tagessumme', quick_calories: 2500, quantity: 1, unit: 'quick',
+      });
+    }
+  }
+  return dateAtOffset(14);
+}
+
+async function checkEnergyBalance(goalDate) {
+  const card = '.nutrition-test-card';
+  await waitFor(`document.querySelector('${card} .nutrition-test-stats')?.textContent.includes('2.500 kcal')`);
+  for (const [type, value] of [['number', '79.5'], ['date', goalDate]]) {
+    await evaluate(`(() => {
+      const input = document.querySelector('${card} input[type="${type}"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+  }
+  const stats = `document.querySelector('${card} .nutrition-test-stats')?.textContent`;
+  await waitFor(`${stats}.includes('275 kcal Defizit') && ${stats}.includes('2.225 kcal')`);
+  await waitFor("document.querySelector('.nutrition-weight-list tbody')?.rows.length === 14");
+  assert.ok(await evaluate("document.querySelector('.nutrition-weight-chart canvas').width > 0"));
+  const action = `${card} button.primary`;
+  await waitFor(`document.querySelector('${action}')?.disabled === false`);
+  await click(action);
+  await waitFor(`document.querySelector('${card} [role=status]')?.textContent.includes('übernommen')`);
+  const saved = await (await fetch(`${api}/users/1`)).json();
+  assert.equal(saved.target_weight_kg, 79.5);
+  assert.equal(saved.target_weight_date, goalDate);
+  assert.equal(saved.daily_calories, 2225);
+  assert.deepEqual([saved.protein_percent, saved.carbs_percent, saved.fat_percent], [25, 45, 30]);
+}
+
 try {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Fetch.enable', { patterns: [{ urlPattern: 'http://127.0.0.1:8000/*' }] });
   const reset = await (await fetch(`${api}/__calendar_test__/reset`, { method: 'POST' })).json();
   assert.equal(reset.fixture, 'calendar-create-memory');
+  const goalDate = await seedEnergyBalance();
   for (const width of [390, 1440]) {
     fixture = null;
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 760 });
@@ -112,6 +163,7 @@ try {
     assert.ok(await evaluate("Boolean(document.querySelector('.sidebar-beta-nav.active[aria-current=page]'))"));
     assert.equal(await evaluate("document.querySelector('.topbar h1').textContent"), 'Beta');
     assert.ok(await evaluate("Array.from(document.querySelectorAll('main h2')).some(heading => heading.textContent === 'Test Health dashboard')"));
+    await checkEnergyBalance(goalDate);
     fixture = healthy;
     await refresh();
     assert.equal(await evaluate("document.querySelectorAll('.health-test-card').length"), 3);

@@ -105,6 +105,8 @@ class UserBase(BaseModel):
     protein_percent: float = Field(25.0, ge=0, le=100)
     fat_percent: float = Field(30.0, ge=0, le=100)
     carbs_percent: float = Field(45.0, ge=0, le=100)
+    target_weight_kg: float | None = Field(None, gt=0, allow_inf_nan=False)
+    target_weight_date: date | None = None
 
     @model_validator(mode="after")
     def validate_macro_percentages(self):
@@ -128,6 +130,8 @@ class UserUpdate(BaseModel):
     protein_percent: Optional[float] = Field(None, ge=0, le=100)
     fat_percent: Optional[float] = Field(None, ge=0, le=100)
     carbs_percent: Optional[float] = Field(None, ge=0, le=100)
+    target_weight_kg: float | None = Field(None, gt=0, allow_inf_nan=False)
+    target_weight_date: date | None = None
 
     @model_validator(mode="after")
     def validate_macro_percentages(self):
@@ -1499,6 +1503,25 @@ class DayNutritionRead(BaseModel):
     goals: CalorieMacroValues
     remaining: CalorieMacroValues
     percentages: CalorieMacroValues
+
+
+class WeightHistoryDay(BaseModel):
+    day: date
+    weight_kg: float | None
+    trend_kg: float | None
+    trend_source: Literal["imported", "calculated"] | None
+
+
+class EnergyBalanceRead(BaseModel):
+    start_day: date
+    as_of: date
+    nutrition_days: int
+    intake_kcal: float | None
+    expenditure_kcal: float | None
+    start_trend_kg: float | None
+    current_trend_kg: float | None
+    kcal_per_kg: int
+    history: list[WeightHistoryDay]
 
 
 class CsvImportRequest(BaseModel):

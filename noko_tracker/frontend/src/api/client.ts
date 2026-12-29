@@ -36,6 +36,8 @@ export type User = {
   protein_percent: number;
   fat_percent: number;
   carbs_percent: number;
+  target_weight_kg?: number | null;
+  target_weight_date?: string | null;
 };
 
 export type UserCreate = Omit<User, "id">;
@@ -1167,6 +1169,30 @@ export function prepareRecipe(recipeId: number, prepareSubrecipes = false) {
 
 export function getNutritionDay(userId: number, date: string) {
   return request<NutritionDay>(`/nutrition/day?user_id=${userId}&date=${date}`);
+}
+
+export type WeightHistoryDay = {
+  day: string;
+  weight_kg: number | null;
+  trend_kg: number | null;
+  trend_source: "imported" | "calculated" | null;
+};
+
+export type EnergyBalance = {
+  start_day: string;
+  as_of: string;
+  nutrition_days: number;
+  intake_kcal: number | null;
+  expenditure_kcal: number | null;
+  start_trend_kg: number | null;
+  current_trend_kg: number | null;
+  kcal_per_kg: number;
+  history: WeightHistoryDay[];
+};
+
+export function getEnergyBalance(userId: number, asOf: string, historyDays: number, signal: AbortSignal) {
+  const query = new URLSearchParams({ user_id: String(userId), as_of: asOf, history_days: String(historyDays) });
+  return request<EnergyBalance>(`/nutrition/energy-balance?${query}`, { signal });
 }
 
 export function createMealLog(mealLog: MealLogCreate) {

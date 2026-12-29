@@ -93,7 +93,7 @@ class BackupTest(unittest.TestCase):
         before = self.target.read_bytes()
         preview = self.preview(source.read_bytes())
         self.assertEqual({group.key for group in preview.groups}, set(backups.DATA_GROUPS))
-        self.assertEqual(next(group.rows for group in preview.groups if group.key == "weight"), 1)
+        self.assertEqual(next(group.rows for group in preview.groups if group.key == "weight"), 2)
         self.assertNotIn("recipes", preview.model_dump())
         recipe_preview = self.preview(source.read_bytes(), recipes=True)
         self.assertEqual([(recipe.id, recipe.name) for recipe in recipe_preview.recipes], [(1, "Rezept")])
@@ -112,13 +112,15 @@ class BackupTest(unittest.TestCase):
         before = self.table_rows(self.target)
         result = self.upload(source.read_bytes(), mode="selected", groups='["weight"]')
         after = self.table_rows(self.target)
-        for table in before.keys() - {"weight_entries"}:
+        for table in before.keys() - backups.DATA_GROUPS["weight"][1]:
             self.assertEqual(after[table], before[table], table)
         with Session(self.engine) as db:
             weight = db.query(models.WeightEntry).one()
             self.assertEqual((weight.user_id, weight.weight_kg), (42, 80))
+            trend = db.query(models.WeightTrendEntry).one()
+            self.assertEqual((trend.user_id, trend.day, trend.weight_kg), (42, date(2026, 10, 28), 80.5))
             self.assertEqual(db.get(models.User, 42).home_assistant_user_id, "trusted")
-        self.assertEqual(result.imported_tables, {"weight_entries": 1})
+        self.assertEqual(result.imported_tables, {"weight_entries": 1, "weight_trend_entries": 1})
         self.assertEqual(self.table_rows(Path(result.backup_path)), before)
 
     def test_unknown_profile_aborts_instead_of_assigning_data_to_same_id(self):
@@ -139,8 +141,9 @@ class BackupTest(unittest.TestCase):
         before = self.table_rows(self.target)
         self.upload(source.read_bytes(), mode="selected", groups='["weight"]')
         after = self.table_rows(self.target)
-        self.assertEqual(after.pop("weight_entries"), [])
-        before.pop("weight_entries")
+        for table in backups.DATA_GROUPS["weight"][1]:
+            self.assertEqual(after.pop(table), [])
+            before.pop(table)
         self.assertEqual(after, before)
 
     def test_independent_groups_remap_internal_ids_and_preserve_other_tables(self):
@@ -351,6 +354,7 @@ class BackupTest(unittest.TestCase):
                 models.TrainingExercise(id=1, plan_id=1, name="Kniebeuge", exercise_definition_id=1),
                 models.TrainingSession(id=1, plan_id=1, user_id=1),
                 models.WeightEntry(id=1, user_id=1, weight_kg=80),
+                models.WeightTrendEntry(id=1, user_id=1, day=date(2026, 10, 28), weight_kg=80.5),
             ])
             db.flush()
             db.add_all([

@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from .. import crud, models, schemas
 from ..database import get_db
-from ..services import nutrition_service
+from ..services import energy_balance, nutrition_service
 
 
 router = APIRouter(prefix="/nutrition", tags=["nutrition"])
@@ -104,3 +104,15 @@ def read_day_nutrition(
         return nutrition_service.calculate_day_nutrition(user_id=user_id, date=date, db=db)
     except nutrition_service.UserNotFoundError as exc:
         raise HTTPException(status_code=404, detail="User not found") from exc
+
+
+@router.get("/energy-balance", response_model=schemas.EnergyBalanceRead)
+def read_energy_balance(
+    user_id: int = Query(..., gt=0),
+    as_of: date_type = Query(..., ge=date_type(1900, 1, 8), lt=date_type.max),
+    history_days: int = Query(90, ge=8, le=1096),
+    db: Session = Depends(get_db),
+):
+    if crud.get(db, models.User, user_id) is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return energy_balance.calculate_energy_balance(db, user_id, as_of, history_days)

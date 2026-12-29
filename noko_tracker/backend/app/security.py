@@ -33,7 +33,7 @@ class Principal:
 
 current_principal: ContextVar[Principal | None] = ContextVar("principal", default=None)
 PERSONAL_MODELS = (
-    models.MealLog, models.WeightEntry, models.TrainingPlan,
+    models.MealLog, models.WeightEntry, models.WeightTrendEntry, models.TrainingPlan,
     models.TrainingExerciseDefinition, models.TrainingSession,
 )
 LOCAL_FRONTEND_PORT = int(os.getenv("NOKO_LOCAL_FRONTEND_PORT", "5173"))
@@ -112,7 +112,7 @@ class SecurityMiddleware:
             if principal and not principal.is_admin and principal.user_id is None and not public_ui:
                 raise HTTPException(403, "Dein HA-Konto ist noch keinem NokoTracker-Profil zugeordnet.")
             recipe_transfer = path.startswith("/recipes/import") or re.fullmatch(r"/recipes/[^/]+/export/?", path)
-            admin_only = recipe_transfer or path.startswith(("/database/", "/imports/grocy-csv")) or (
+            admin_only = recipe_transfer or path.startswith(("/database/", "/imports/grocy-csv")) or path.rstrip("/") == "/nutrition/energy-balance" or (
                 path.rstrip("/") == "/users" and scope["method"] == "POST"
             ) or (path.startswith("/users/") and scope["method"] == "DELETE")
             if admin_only and (not principal or not principal.is_admin):

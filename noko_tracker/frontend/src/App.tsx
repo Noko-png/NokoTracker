@@ -251,6 +251,7 @@ import { CalendarRecurrenceFields } from "./CalendarRecurrenceFields";
 import { CalendarIcsTransfer } from "./CalendarIcsTransfer";
 import { getIcsOccurrences } from "./api/client";
 import { HealthTestPage } from "./HealthTestPage";
+import { NutritionTestCards } from "./NutritionTestCards";
 
 type BarcodeDetectorResult = {
   rawValue: string;
@@ -625,7 +626,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.79";
+const appVersion = "3.1.80";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -4526,7 +4527,7 @@ export default function App() {
             <p className="eyebrow">NokoTracker</p>
             <h1>{pageTitle}</h1>
           </div>
-          {!healthTestOpen && <div className="topbar-actions">
+          <div className="topbar-actions">
             <label className="compact-field">
               <span>User</span>
               <select
@@ -4544,7 +4545,7 @@ export default function App() {
               <RefreshCw size={16} />
               Aktualisieren
             </button>
-          </div>}
+          </div>
         </header>
 
         {apiError && (
@@ -4790,12 +4791,15 @@ export default function App() {
         )}
 
         {healthTestOpen && (
-          <section className="section">
-            <div className="section-header">
-              <h2>Test Health dashboard</h2>
-            </div>
-            <HealthTestPage key={session.ha_user_id ?? "local"} />
-          </section>
+          <>
+            {activeUser && <NutritionTestCards key={activeUser.id} profile={activeUser} onSaved={loadData} />}
+            <section className="section">
+              <div className="section-header">
+                <h2>Test Health dashboard</h2>
+              </div>
+              <HealthTestPage key={session.ha_user_id ?? "local"} />
+            </section>
+          </>
         )}
 
         {(activePage === "recipes" || recipeMasterDataOpen) && (

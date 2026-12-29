@@ -1,0 +1,63 @@
+import unittest
+from datetime import date, datetime, time, timedelta
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app import models
+from app.services.energy_balance import calculate_energy_balance
+
+
+class EnergyBalanceTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite://")
+        models.Base.metadata.create_all(self.engine)
+        self.db = Session(self.engine)
+        self.addCleanup(self.engine.dispose)
+        self.addCleanup(self.db.close)
+        self.today = date(2026, 12, 30)
+        self.start = self.today - timedelta(days=7)
+        self.db.add_all([models.User(id=1, username="Test"), models.User(id=2, username="Anderes Profil")])
+        self.db.commit()
+
+    def log(self, day, calories, user_id=1):
+        return models.MealLog(
+            user_id=user_id, eaten_at=datetime.combine(day, time(12)),
+            quick_add_name="Tagessumme", quick_calories=calories, quantity=1, unit="quick",
+        )
+
+    def test_imported_trend_and_seven_completed_days_determine_expenditure(self):
+        self.db.add_all([
+            models.WeightTrendEntry(user_id=1, day=self.start, weight_kg=80),
+            models.WeightTrendEntry(user_id=1, day=self.today, weight_kg=79.5),
+            models.WeightTrendEntry(user_id=2, day=self.today, weight_kg=100),
+            self.log(self.today, 9999),
+            self.log(self.start, 9999, user_id=2),
+        ])
+        self.db.add_all([self.log(self.start + timedelta(days=offset), 2500) for offset in range(7)])
+        self.db.commit()
+
+        result = calculate_energy_balance(self.db, 1, self.today, 30)
+        self.assertEqual(result.nutrition_days, 7)
+        self.assertEqual(result.intake_kcal, 2500)
+        self.assertEqual(result.expenditure_kcal, 3050)
+        self.assertEqual(result.current_trend_kg, 79.5)
+        self.assertIsNone(result.history[-1].weight_kg)
+        self.assertEqual(result.history[-1].trend_source, "imported")
+
+    def test_unlogged_day_blocks_expenditure_and_multiple_weighings_count_as_one_day(self):
+        for offset in (0, 1, 2):
+            day = self.today - timedelta(days=offset)
+            self.db.add(models.WeightEntry(user_id=1, measured_at=datetime.combine(day, time(8)), weight_kg=80 + offset))
+        self.db.add(models.WeightEntry(user_id=1, measured_at=datetime.combine(self.today, time(20)), weight_kg=82))
+        self.db.add_all([self.log(self.start + timedelta(days=offset), 2200) for offset in range(6)])
+        self.db.commit()
+
+        result = calculate_energy_balance(self.db, 1, self.today, 30)
+        self.assertEqual(result.nutrition_days, 6)
+        self.assertEqual(result.intake_kcal, 2200)
+        self.assertIsNone(result.expenditure_kcal)
+        self.assertAlmostEqual(result.current_trend_kg, 81 + 1 / 3)
+        self.assertEqual(result.history[-1].weight_kg, 81)
+        self.assertEqual(result.history[-1].trend_source, "calculated")
+        self.assertIsNone(result.history[-2].trend_kg)

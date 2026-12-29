@@ -10,7 +10,7 @@ from .training_catalog import backfill_restored_training_catalog
 
 
 DATA_GROUPS = {
-    "weight": ("Gewichtsdaten", {"weight_entries"}),
+    "weight": ("Gewichtsdaten", {"weight_entries", "weight_trend_entries"}),
     "training": ("Training", {
         "training_plans", "training_exercise_definitions", "training_exercises",
         "training_sessions", "training_session_sets",

@@ -181,7 +181,7 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                 )
             }
             missing_tables = sorted(EXPECTED_TABLES - table_names - BOOKING_TABLES - CALENDAR_OPTIONAL_TABLES - {
-                "food_barcodes", TRAINING_CATALOG_TABLE,
+                "food_barcodes", "weight_trend_entries", TRAINING_CATALOG_TABLE,
             })
             if missing_tables:
                 raise ValueError(
@@ -197,7 +197,7 @@ def validate_sqlite_database(path: Path) -> tuple[dict[str, int], list[str]]:
                     row[1] for row in connection.execute(f'PRAGMA table_info("{table.name}")')
                 }
                 columns_by_table[table.name] = columns
-                optional_columns = {"home_assistant_user_id"} if table.name == "users" else set()
+                optional_columns = {"home_assistant_user_id", "target_weight_kg", "target_weight_date"} if table.name == "users" else set()
                 optional_columns |= CALENDAR_OPTIONAL_COLUMNS.get(table.name, set())
                 optional_columns.update(LEGACY_COLUMN_DEFAULTS.get(table.name, {}))
                 if table.name == "foods":
