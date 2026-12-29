@@ -4716,6 +4716,7 @@ th {
   position: relative;
   display: grid;
   background: var(--surface);
+  touch-action: pan-y pinch-zoom;
 }
 
 .nutrition-log-header {
@@ -5421,9 +5422,14 @@ body:has(.nutrition-add-sheet) {
 
 .nutrition-sheet-top {
   display: grid;
-  grid-template-columns: 58px minmax(110px, auto) minmax(120px, 1fr) 58px;
+  grid-template-columns: 58px minmax(110px, auto) minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
+}
+
+.nutrition-sheet-actions {
+  display: flex;
+  gap: inherit;
 }
 
 .nutrition-barcode-panel {
@@ -9426,7 +9432,7 @@ body:has(.nutrition-add-sheet) {
   }
 
   .nutrition-sheet-top {
-    grid-template-columns: 40px minmax(0, auto) minmax(0, 1fr) 40px;
+    grid-template-columns: 40px minmax(0, auto) minmax(0, 1fr) auto;
     gap: 7px;
   }
 

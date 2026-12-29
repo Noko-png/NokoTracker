@@ -429,6 +429,7 @@ type MealForm = {
   quantity: string;
   unit: string;
   meal_type: string;
+  date: string;
   time: string;
   notes: string;
   quick_name: string;
@@ -624,7 +625,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.78";
+const appVersion = "3.1.79";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -760,6 +761,7 @@ const initialMealForm: MealForm = {
   quantity: "100",
   unit: "g",
   meal_type: "lunch",
+  date: "",
   time: "12:00",
   notes: "",
   quick_name: "",
@@ -1918,6 +1920,7 @@ function createMealFormFromLog(mealLog: MealLog): MealForm {
     quantity: formatFractionalQuantity(mealLog.quantity),
     unit: mealLog.unit,
     meal_type: mealLog.meal_type ?? "",
+    date: getMealLogDate(mealLog),
     time: getMealLogTime(mealLog),
     notes: mealLog.notes ?? "",
     quick_name: mealLog.quick_add_name ?? "",
@@ -3257,8 +3260,16 @@ export default function App() {
     event?.preventDefault();
     try {
       setApiError(null);
+      const date = mealForm.date || selectedDate;
+      const originalMealLog = mealLogs.find((mealLog) => mealLog.id === editingMealLogId);
+      const originalForm = originalMealLog && createMealFormFromLog(originalMealLog);
+      const dateOnlyChange = originalForm && date !== originalForm.date &&
+        Object.entries(originalForm).every(([field, value]) => field === "date" || mealForm[field as keyof MealForm] === value);
+      const seconds = dateOnlyChange && originalMealLog
+        ? String(new Date(originalMealLog.eaten_at).getSeconds()).padStart(2, "0")
+        : "00";
       const basePayload = {
-        eaten_at: `${selectedDate}T${mealForm.time}:00`,
+        eaten_at: `${date}T${mealForm.time}:${seconds}`,
         meal_type: optionalText(mealForm.meal_type),
         notes: optionalText(mealForm.notes),
         user_id: userId,
@@ -3326,9 +3337,13 @@ export default function App() {
           booking_key: booking?.bookingKey,
         });
       } else {
-        await updateMealLog(editingMealLogId, payload);
+        await updateMealLog(editingMealLogId, dateOnlyChange ? { eaten_at: basePayload.eaten_at } : payload);
       }
-      await loadData();
+      if (date === selectedDate) {
+        await loadData();
+      } else {
+        setSelectedDate(date);
+      }
       setMealForm(initialMealForm);
       setEditingMealLogId(null);
       return true;
@@ -13073,6 +13088,9 @@ function NutritionPage({
 }) {
   const [draggedMealLogId, setDraggedMealLogId] = useState<number | null>(null);
   const [addSheetOpen, setAddSheetOpen] = useState(false);
+  const addSheetRef = useRef<HTMLElement | null>(null);
+  const daySwipeStart = useRef<{ x: number; y: number } | null>(null);
+  const scannerReturnMode = useRef<"search" | "details">("search");
   const mealSavePending = useRef(false);
   const mealBookingAttempt = useRef<{ signature: string; key: string } | null>(null);
   const [mealSaving, setMealSaving] = useState(false);
@@ -13139,6 +13157,7 @@ function NutritionPage({
       : selectedDate === yesterday
         ? "Gestern"
         : formatDate(selectedDate);
+  const sheetDateTitle = form.date && form.date !== selectedDate ? formatDate(form.date) : dateTitle;
   const weekDates = useMemo(() => weekGridDates(selectedDate), [selectedDate]);
   const selectedFood =
     form.kind === "food"
@@ -13350,9 +13369,15 @@ function NutritionPage({
     .slice(0, 8);
 
   function openBarcodeScanner() {
+    if (sheetMode === "scanner") return;
+    scannerReturnMode.current = addSheetOpen ? sheetMode : "search";
     setAddSheetOpen(true);
     setSheetMode("scanner");
   }
+
+  useLayoutEffect(() => {
+    if (sheetMode === "scanner") addSheetRef.current?.scrollTo(0, 0);
+  }, [sheetMode]);
 
   function applyBarcodeLookup(result: FoodBarcodeLookup) {
     const food = result.food;
@@ -13458,6 +13483,7 @@ function NutritionPage({
       target_id: "",
       quantity: "1",
       unit: "g",
+      date: "",
       time: slot === undefined ? form.time : timeSlotLabel(slot),
     });
     setSheetMode("search");
@@ -13474,6 +13500,27 @@ function NutritionPage({
     }
     onMove(draggedMealLog, selectedDate, timeSlotLabel(slot));
     setDraggedMealLogId(null);
+  }
+
+  function startDaySwipe(event: ReactTouchEvent<HTMLElement>) {
+    const touch = event.touches[0];
+    daySwipeStart.current = event.touches.length === 1 && touch
+      ? { x: touch.clientX, y: touch.clientY }
+      : null;
+  }
+
+  function finishDaySwipe(event: ReactTouchEvent<HTMLElement>) {
+    const start = daySwipeStart.current;
+    daySwipeStart.current = null;
+    if (!start || event.changedTouches.length !== 1) return;
+
+    const touch = event.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
+
+    event.preventDefault();
+    onDateChange(moveCalendarView(selectedDate, "day", dx < 0 ? 1 : -1));
   }
 
   function chooseFood(food: Food) {
@@ -13553,7 +13600,12 @@ function NutritionPage({
 
   return (
     <div className="nutrition-food-log">
-      <section className="nutrition-log-shell">
+      <section
+        className="nutrition-log-shell"
+        onTouchCancel={() => { daySwipeStart.current = null; }}
+        onTouchEnd={finishDaySwipe}
+        onTouchStart={startDaySwipe}
+      >
         <div className="nutrition-log-header">
           <div className="nutrition-log-nav">
             <button
@@ -13920,7 +13972,7 @@ function NutritionPage({
           className="nutrition-sheet-backdrop"
           onClose={closeAddSheet}
         >
-          <section className={`nutrition-add-sheet${sheetMode === "scanner" ? " scanner-open" : ""}`} data-search-scroll>
+          <section className={`nutrition-add-sheet${sheetMode === "scanner" ? " scanner-open" : ""}`} data-search-scroll ref={addSheetRef}>
             <div className="nutrition-sheet-grip" />
             <div className="nutrition-sheet-top">
               <button
@@ -13933,7 +13985,7 @@ function NutritionPage({
               </button>
               <div className="nutrition-sheet-time">
                 <strong>{form.time || "12:00"}</strong>
-                <span>{dateTitle}</span>
+                <span>{sheetDateTitle}</span>
               </div>
               <div className="nutrition-sheet-mini">
                 <strong>
@@ -13945,18 +13997,32 @@ function NutritionPage({
                   {formatNumber(nutrition.goals.protein, 0)} P
                 </span>
               </div>
-              <button
-                aria-label="Menü einklappen"
-                className="nutrition-sheet-round"
-                onClick={closeAddSheet}
-                type="button"
-              >
-                <ChevronDown size={24} />
-              </button>
+              <div className="nutrition-sheet-actions">
+                {sheetMode !== "scanner" && (
+                  <button
+                    aria-label="Barcode scannen"
+                    className="nutrition-sheet-round"
+                    disabled={mealSaving}
+                    onClick={openBarcodeScanner}
+                    title="Barcode scannen"
+                    type="button"
+                  >
+                    <ScanBarcode size={24} />
+                  </button>
+                )}
+                <button
+                  aria-label="Menü einklappen"
+                  className="nutrition-sheet-round"
+                  onClick={closeAddSheet}
+                  type="button"
+                >
+                  <ChevronDown size={24} />
+                </button>
+              </div>
             </div>
 
             {sheetMode === "scanner" ? (
-              <NutritionBarcodeScanner onBack={() => openFoodSearch()} onFound={applyBarcodeLookup} />
+              <NutritionBarcodeScanner onBack={() => setSheetMode(scannerReturnMode.current)} onFound={applyBarcodeLookup} />
             ) : sheetMode === "search" ? (
               <>
                 <div className="nutrition-search-tabs">
@@ -14106,6 +14172,17 @@ function NutritionPage({
                   <ChevronLeft size={26} />
                   {selectedTargetName}
                 </button>
+                {editingMealLogId !== null && (
+                  <label className="nutrition-detail-field">
+                    <span>Datum</span>
+                    <input
+                      onChange={(event) => onFormChange({ ...form, date: event.target.value })}
+                      required
+                      type="date"
+                      value={form.date}
+                    />
+                  </label>
+                )}
                 <div className="nutrition-detail-macros">
                   {macroMeta.map((macro) => (
                     <article className={macro.tone} key={macro.key}>
@@ -14319,7 +14396,7 @@ function NutritionPage({
                       </button>
                     </>
                   ) : (
-                    <button className="button primary" type="submit">
+                    <button className="button primary" disabled={mealSaving} type="submit">
                       <span className="nutrition-action-label-full">Speichern</span>
                       <span className="nutrition-action-label-short">Sichern</span>
                     </button>
@@ -14475,7 +14552,7 @@ function NutritionBarcodeScanner({
   return (
     <div className={`nutrition-scanner-view${manualOpen ? " manual" : ""}`}>
       <header className="nutrition-scanner-header">
-        <button aria-label="Zur Lebensmittelsuche" className="nutrition-sheet-round" onClick={onBack} type="button">
+        <button aria-label="Zurück" className="nutrition-sheet-round" onClick={onBack} type="button">
           <ChevronLeft size={22} />
         </button>
         <h3>Barcode scannen</h3>

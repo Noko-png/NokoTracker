@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.79
+
+- Der EAN-Scanner öffnet sich direkt aus dem Eintragsmenü des Kalorientrackers.
+- Beim Bearbeiten lässt sich ein Eintrag über sein Datum auf einen anderen Tag verschieben. Auf dem Handy wechselt eine horizontale Wischgeste zwischen den Tagen.
+
 ## 3.1.78
 
 - Die Android-Widget-Vorlage zeigt Kalorien, Protein, Fett und Kohlenhydrate mit eigenen Fortschrittsbalken und Profilzielen. Der nächste Termin steht unter den Nährwerten.

@@ -288,6 +288,86 @@ async function assertNutritionSheetScroll() {
   await wheel(x, y, 300);
   await waitFor(`window.scrollY > ${scrollBeforeOpen}`);
 }
+
+async function assertNutritionScannerAndDayNavigation(gramUnit, width) {
+  const today = await evaluate("new Date().toLocaleDateString('sv-SE')");
+  const food = await request("/foods", "POST", {
+    name: "Eintrag zum Verschieben", product_unit_id: gramUnit.id, calories_per_100g: 100,
+  });
+  const stock = await request("/inventory", "POST", {
+    name: food.name, food_id: food.id, product_unit_id: gramUnit.id, quantity: 250,
+  });
+  const meal = await request("/meals/logs", "POST", {
+    food_id: food.id, user_id: 1, quantity: 21.123, unit: "g", notes: "Eintragsnotiz",
+    eaten_at: `${today}T10:15:27`, deduct_inventory: true, booking_key: "move-tracker-test",
+  });
+  const bookedStock = await request(`/inventory/${stock.id}`);
+  const entry = `Array.from(document.querySelectorAll('.nutrition-time-entry-main')).find(button => button.querySelector('strong')?.textContent === ${JSON.stringify(food.name)})`;
+  const sheet = ".nutrition-add-sheet";
+  const scanButton = `${sheet} [aria-label="Barcode scannen"]`;
+  const dateInput = `${sheet} input[type=date]`;
+  const targetDate = "2024-01-01";
+
+  await click('[title="Kalorientracker"]');
+  await clickButton(".topbar-actions", "Aktualisieren");
+  await waitFor(`Boolean(${entry})`);
+  await evaluate(`(${entry}).click()`);
+  await waitFor(`document.querySelector('${dateInput}')?.value === ${JSON.stringify(today)}`);
+  await setInputValue(`document.querySelector('${dateInput}')`, targetDate);
+  await evaluate(`(() => {
+    window.nokoTestCameraRequests = 0;
+    window.BarcodeDetector = class {};
+    navigator.mediaDevices.getUserMedia = async () => {
+      window.nokoTestCameraRequests += 1;
+      throw new DOMException('Test camera denied', 'NotAllowedError');
+    };
+  })()`);
+  await click(scanButton);
+  await waitFor("window.nokoTestCameraRequests === 1 && Boolean(document.querySelector('.nutrition-scanner-form'))");
+  await click('.nutrition-scanner-header [aria-label="Zurück"]');
+  await waitFor(`document.querySelector('${dateInput}')?.value === '${targetDate}'`);
+  assert.equal(await evaluate("document.querySelector('.nutrition-detail-panel textarea').value"), "Eintragsnotiz");
+  await click(`${sheet} .nutrition-detail-actions button[type=submit]`);
+  const dayHeading = "document.querySelector('.nutrition-log-nav h2')?.textContent";
+  await waitFor(`${dayHeading} === '01.01.2024' && Boolean(${entry}) && !document.querySelector('${sheet}')`);
+  const moved = await request(`/meals/logs/${meal.id}`);
+  assert.equal(moved.eaten_at, `${targetDate}T10:15:27`);
+  for (const field of ["food_id", "quantity", "unit", "notes", "inventory_deducted_at"]) {
+    assert.equal(moved[field], meal[field], field);
+  }
+  assert.equal((await request(`/inventory/${stock.id}`)).quantity, bookedStock.quantity);
+
+  if (width < 760) {
+    await evaluate("window.scrollTo(0, 0)");
+    const y = await evaluate("Math.round(document.querySelector('.nutrition-log-nav h2').getBoundingClientRect().top + 8)");
+    async function swipe(from, to) {
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+      await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [to] });
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    try {
+      await swipe({ x: 90, y }, { x: 295, y });
+      await waitFor(`${dayHeading} === '31.12.2023' && !(${entry})`);
+      await swipe({ x: 295, y }, { x: 90, y });
+      await waitFor(`${dayHeading} === '01.01.2024' && Boolean(${entry})`);
+      await swipe({ x: 195, y: y + 230 }, { x: 200, y: y + 65 });
+      await waitFor("window.scrollY > 0");
+      assert.equal(await evaluate(dayHeading), "01.01.2024");
+    } finally {
+      await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    }
+  }
+
+  await click(".nutrition-hour-add");
+  await click(scanButton);
+  await waitFor("window.nokoTestCameraRequests === 2 && Boolean(document.querySelector('.nutrition-scanner-form'))");
+  await fill(".nutrition-scanner-form", "EAN-Code", "0012345678905");
+  await click(".nutrition-scanner-form button[type=submit]");
+  await waitFor("document.querySelector('.nutrition-back-button')?.textContent.includes('EAN Testdrink')");
+  await click(`${sheet} [aria-label="Menü schließen"]`);
+}
+
 async function screenshot(name) {
   if (!process.env.FOOD_TEST_SCREENSHOTS) return;
   const { data } = await send('Page.captureScreenshot', { format: 'png' });
@@ -1522,6 +1602,8 @@ try {
     console.log(`PASS ${width}px recipes: preparation and total times, drag-selectable calorie range, combined filters and independent copies`);
     await assertNestedRecipeShopping(unit);
     console.log(`PASS ${width}px nested recipes: preparation choice, cancel, shopping and direct preparation of missing portions`);
+    await assertNutritionScannerAndDayNavigation(unit, width);
+    console.log(`PASS ${width}px tracker: scanner opens inside the sheet, moving preserves bookings, and mobile swipe changes days`);
   }
 } finally {
   await send("Page.navigate", { url: "about:blank" });
