@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.81
+
+- Das dynamische Kalorienziel mittelt die erfassten Ernährungstage innerhalb der letzten sieben abgeschlossenen Tage. Leere Tage gehen nicht in den Durchschnitt ein.
+- Der Gewichtsverlauf zeigt Durchschnitt und Änderung für den sichtbaren Zeitraum. Mausrad, Zweifingergeste und Zeitraum-Schaltflächen passen Diagramm und Tabelle an.
+
 ## 3.1.80
 
 - Im Beta-Bereich lässt sich aus sieben abgeschlossenen Ernährungstagen und dem Trendgewicht ein Kalorienziel schätzen. Zielgewicht und Zieldatum bestimmen das tägliche Defizit oder den Überschuss. Die Übernahme aktualisiert das Kalorienziel und die daraus berechneten Makroziele des Profils.

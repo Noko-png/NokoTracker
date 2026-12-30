@@ -98,18 +98,20 @@ async function seedEnergyBalance() {
   for (let offset = -13; offset <= 0; offset++) {
     const date = dateAtOffset(offset);
     await post('/weight-entries', { user_id: 1, measured_at: `${date}T08:00:00`, weight_kg: 80 });
-    if (offset >= -7 && offset < 0) {
+    if (offset >= -7 && offset < 0 && ![-5, -3].includes(offset)) {
       await post('/meals/logs', {
         user_id: 1, eaten_at: `${date}T12:00:00`, quick_add_name: 'Tagessumme', quick_calories: 2500, quantity: 1, unit: 'quick',
       });
     }
   }
+  await post('/weight-entries', { user_id: 1, measured_at: `${dateAtOffset(-1300)}T08:00:00`, weight_kg: 86 });
   return dateAtOffset(14);
 }
 
 async function checkEnergyBalance(goalDate) {
   const card = '.nutrition-test-card';
   await waitFor(`document.querySelector('${card} .nutrition-test-stats')?.textContent.includes('2.500 kcal')`);
+  assert.ok(await evaluate(`document.querySelector('${card}').textContent.includes('5/7 Kalorientage erfasst')`));
   for (const [type, value] of [['number', '79.5'], ['date', goalDate]]) {
     await evaluate(`(() => {
       const input = document.querySelector('${card} input[type="${type}"]');
@@ -130,6 +132,39 @@ async function checkEnergyBalance(goalDate) {
   assert.equal(saved.target_weight_date, goalDate);
   assert.equal(saved.daily_calories, 2225);
   assert.deepEqual([saved.protein_percent, saved.carbs_percent, saved.fat_percent], [25, 45, 30]);
+}
+
+async function checkWeightTimeline(width) {
+  const rows = "document.querySelector('.nutrition-weight-list tbody')?.rows.length";
+  const range = "document.querySelector('.nutrition-weight-range')?.textContent";
+  const canvas = "document.querySelector('.nutrition-weight-chart canvas')";
+  await evaluate("document.querySelector('.nutrition-weight-presets button').click()");
+  await waitFor(`${rows} === 7`);
+  await evaluate(`${canvas}.scrollIntoView({ block: 'center' })`);
+  const rectangle = await evaluate(`(() => {
+    const box = ${canvas}.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  })()`);
+  const beforeWheel = await evaluate(range);
+  await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...rectangle, deltaX: 0, deltaY: 210 });
+  await waitFor(`${range} !== ${JSON.stringify(beforeWheel)} && ${rows} > 7`);
+  await evaluate("document.querySelector('.nutrition-weight-presets button:last-child').click()");
+  await waitFor(`${rows} === 15`);
+
+  if (width < 760) {
+    await evaluate("document.querySelector('.nutrition-weight-presets button:nth-child(2)').click()");
+    const beforePinch = await evaluate(range);
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+    try {
+      const { x, y } = rectangle;
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x - 24, y, id: 1 }, { x: x + 24, y, id: 2 }] });
+      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 65, y, id: 1 }, { x: x + 65, y, id: 2 }] });
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await waitFor(`${range} !== ${JSON.stringify(beforePinch)}`);
+    } finally {
+      await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    }
+  }
 }
 
 try {
@@ -164,6 +199,7 @@ try {
     assert.equal(await evaluate("document.querySelector('.topbar h1').textContent"), 'Beta');
     assert.ok(await evaluate("Array.from(document.querySelectorAll('main h2')).some(heading => heading.textContent === 'Test Health dashboard')"));
     await checkEnergyBalance(goalDate);
+    await checkWeightTimeline(width);
     fixture = healthy;
     await refresh();
     assert.equal(await evaluate("document.querySelectorAll('.health-test-card').length"), 3);

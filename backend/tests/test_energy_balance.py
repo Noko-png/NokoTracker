@@ -45,19 +45,45 @@ class EnergyBalanceTests(unittest.TestCase):
         self.assertIsNone(result.history[-1].weight_kg)
         self.assertEqual(result.history[-1].trend_source, "imported")
 
-    def test_unlogged_day_blocks_expenditure_and_multiple_weighings_count_as_one_day(self):
+    def test_unlogged_days_are_ignored_and_multiple_weighings_count_as_one_day(self):
         for offset in (0, 1, 2):
             day = self.today - timedelta(days=offset)
             self.db.add(models.WeightEntry(user_id=1, measured_at=datetime.combine(day, time(8)), weight_kg=80 + offset))
         self.db.add(models.WeightEntry(user_id=1, measured_at=datetime.combine(self.today, time(20)), weight_kg=82))
+        self.db.add(models.WeightTrendEntry(user_id=1, day=self.start, weight_kg=82))
+        self.db.add(self.log(self.start - timedelta(days=1), 9999))
         self.db.add_all([self.log(self.start + timedelta(days=offset), 2200) for offset in range(6)])
         self.db.commit()
 
         result = calculate_energy_balance(self.db, 1, self.today, 30)
         self.assertEqual(result.nutrition_days, 6)
         self.assertEqual(result.intake_kcal, 2200)
-        self.assertIsNone(result.expenditure_kcal)
+        self.assertAlmostEqual(result.expenditure_kcal, 2200 + (82 - (81 + 1 / 3)) * 7700 / 7)
         self.assertAlmostEqual(result.current_trend_kg, 81 + 1 / 3)
         self.assertEqual(result.history[-1].weight_kg, 81)
         self.assertEqual(result.history[-1].trend_source, "calculated")
         self.assertIsNone(result.history[-2].trend_kg)
+
+    def test_entire_history_does_not_change_the_seven_day_window(self):
+        old_day = self.today - timedelta(days=1500)
+        self.db.add_all([
+            models.WeightTrendEntry(user_id=1, day=old_day, weight_kg=77),
+            models.WeightTrendEntry(user_id=1, day=self.start, weight_kg=80),
+            models.WeightTrendEntry(user_id=1, day=self.today, weight_kg=80),
+            self.log(old_day, 1234),
+        ])
+        self.db.commit()
+
+        full = calculate_energy_balance(self.db, 1, self.today, 0)
+        recent = calculate_energy_balance(self.db, 1, self.today, 30)
+        self.assertEqual(full.history[0].day, old_day)
+        self.assertEqual(full.history[1:], recent.history)
+        self.assertEqual(full.nutrition_days, 0)
+        self.assertIsNone(full.intake_kcal)
+        self.assertIsNone(full.expenditure_kcal)
+
+        self.db.add_all([self.log(self.start, 0), self.log(self.start + timedelta(days=1), 2000)])
+        self.db.commit()
+        partial = calculate_energy_balance(self.db, 1, self.today, 0)
+        self.assertEqual(partial.nutrition_days, 2)
+        self.assertEqual(partial.expenditure_kcal, 1000)
