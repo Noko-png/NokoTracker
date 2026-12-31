@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.82
+
+- Auf dem Handy sitzt die Datums- und Nährwertleiste des Kalorientrackers beim Scrollen direkt unter der Menüleiste.
+- Ein Wisch nach rechts auf einem Ernährungseintrag blendet den Papierkorb ein. Ein Tipp auf den Papierkorb löscht den Eintrag.
+- Ausgewählte Ernährungseinträge lassen sich über die untere Aktionsleiste bearbeiten, kopieren und auf ein anderes Datum oder eine andere Uhrzeit verschieben.
+
 ## 3.1.81
 
 - Das dynamische Kalorienziel mittelt die erfassten Ernährungstage innerhalb der letzten sieben abgeschlossenen Tage. Leere Tage gehen nicht in den Durchschnitt ein.

@@ -257,6 +257,20 @@ async function wheel(x, y, deltaY) {
     awaitPromise: true,
   });
 }
+async function assertNutritionHeaderPinned() {
+  const gap = `(() => {
+    const appBar = document.querySelector('.mobile-app-bar').getBoundingClientRect();
+    const trackerHeader = document.querySelector('.nutrition-log-header').getBoundingClientRect();
+    return trackerHeader.top - appBar.bottom;
+  })()`;
+  await evaluate("window.scrollTo(0, 0)");
+  assert.ok(Math.abs(await evaluate(gap)) <= 1, "The tracker header must start directly under the app bar");
+
+  await wheel(160, 410, 390);
+  await waitFor("window.scrollY > 100");
+  assert.ok(Math.abs(await evaluate(gap)) <= 1, "Both headers must stay together when the timeline scrolls");
+}
+
 async function assertNutritionSheetScroll() {
   const sheet = "document.querySelector('.nutrition-add-sheet')";
   const backgroundTop = "document.querySelector('.nutrition-log-shell').getBoundingClientRect().top";
@@ -307,11 +321,14 @@ async function assertNutritionScannerAndDayNavigation(gramUnit, width) {
   const scanButton = `${sheet} [aria-label="Barcode scannen"]`;
   const dateInput = `${sheet} input[type=date]`;
   const targetDate = "2024-01-01";
+  const selection = ".nutrition-selection-actions";
+  const transfer = ".nutrition-transfer-sheet";
 
   await click('[title="Kalorientracker"]');
   await clickButton(".topbar-actions", "Aktualisieren");
   await waitFor(`Boolean(${entry})`);
   await evaluate(`(${entry}).click()`);
+  await clickButton(selection, "Ändern");
   await waitFor(`document.querySelector('${dateInput}')?.value === ${JSON.stringify(today)}`);
   await setInputValue(`document.querySelector('${dateInput}')`, targetDate);
   await evaluate(`(() => {
@@ -338,6 +355,18 @@ async function assertNutritionScannerAndDayNavigation(gramUnit, width) {
   assert.equal((await request(`/inventory/${stock.id}`)).quantity, bookedStock.quantity);
 
   if (width < 760) {
+    const recipe = await request("/recipes", "POST", { name: "Gericht zum Wischen", servings: 1 });
+    const recipeLog = await request("/meals/logs", "POST", {
+      user_id: 1, recipe_id: recipe.id, quantity: 1, unit: "serving", eaten_at: `${targetDate}T11:00:00`,
+      meal_source: "mealprep", planned_inventory_deduction: true,
+    });
+    await clickButton(".topbar-actions", "Aktualisieren");
+    const recipeRow = `[data-meal-log-id="${recipeLog.id}"]`;
+    await waitFor(`Boolean(document.querySelector(${JSON.stringify(recipeRow)}))`);
+    await click(`${recipeRow} .nutrition-time-entry-main`);
+    await waitFor(`Boolean(document.querySelector('${selection}'))`);
+    assert.ok(await evaluate(`Boolean(document.querySelector(${JSON.stringify(recipeRow + ' [title="Bestand buchen"]')}))`));
+    await click(`${selection} [aria-label="Auswahl aufheben"]`);
     await evaluate("window.scrollTo(0, 0)");
     const y = await evaluate("Math.round(document.querySelector('.nutrition-log-nav h2').getBoundingClientRect().top + 8)");
     async function swipe(from, to) {
@@ -351,9 +380,55 @@ async function assertNutritionScannerAndDayNavigation(gramUnit, width) {
       await waitFor(`${dayHeading} === '31.12.2023' && !(${entry})`);
       await swipe({ x: 295, y }, { x: 90, y });
       await waitFor(`${dayHeading} === '01.01.2024' && Boolean(${entry})`);
+      await waitFor("!document.querySelector('.loading-bar')");
+
+      const recipeEntry = `document.querySelector(${JSON.stringify(recipeRow + " .nutrition-time-entry-main")})`;
+      await evaluate(`${recipeEntry}.scrollIntoView({ block: "center", behavior: "instant" })`);
+      await send("Runtime.evaluate", {
+        expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+        awaitPromise: true,
+      });
+      const from = await evaluate(`(() => {
+        const bounds = ${recipeEntry}.getBoundingClientRect();
+        const x = bounds.left + 18;
+        const y = bounds.top + bounds.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        if (!${recipeEntry}.contains(hit)) {
+          throw new Error("Recipe entry covered at " + x + ", " + y + ": " + hit?.tagName + "." + hit?.className);
+        }
+        return { x, y };
+      })()`);
+      const to = { x: from.x + 120, y: from.y };
+      const trash = `document.querySelector(${JSON.stringify(recipeRow + " .nutrition-swipe-delete")})`;
+      await swipe(from, to);
+      await waitFor(`Boolean(${trash})`);
+      assert.equal(await evaluate(dayHeading), "01.01.2024");
+      assert.equal(await evaluate(`Boolean(document.querySelector('${sheet}'))`), false);
+      assert.equal((await request(`/meals/logs/${recipeLog.id}`)).recipe_id, recipe.id);
+
+      await swipe(to, from);
+      await waitFor(`!${trash}`);
+      assert.equal(await evaluate(dayHeading), "01.01.2024");
+      await swipe(from, to);
+      await waitFor(`Boolean(${trash})`);
+      await waitFor(`(() => {
+        const bounds = ${trash}.getBoundingClientRect();
+        return ${trash}.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
+      })()`);
+      const trashCenter = await evaluate(`(() => {
+        const bounds = ${trash}.getBoundingClientRect();
+        return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
+      })()`);
+      await tap(trashCenter.x, trashCenter.y);
+      await waitFor(`!document.querySelector(${JSON.stringify(recipeRow)})`);
+      assert.equal((await fetch(`${api}/meals/logs/${recipeLog.id}`)).status, 404);
+      assert.equal((await request(`/recipes/${recipe.id}`)).name, recipe.name);
+      assert.equal((await request(`/meals/logs/${meal.id}`)).food_id, food.id);
+      await evaluate("window.scrollTo(0, 0)");
       await swipe({ x: 195, y: y + 230 }, { x: 200, y: y + 65 });
       await waitFor("window.scrollY > 0");
       assert.equal(await evaluate(dayHeading), "01.01.2024");
+      console.log("PASS mobile tracker: swipe reveals delete, only tapping the trash removes the selected log");
     } finally {
       await send("Emulation.setTouchEmulationEnabled", { enabled: false });
     }
@@ -366,6 +441,31 @@ async function assertNutritionScannerAndDayNavigation(gramUnit, width) {
   await click(".nutrition-scanner-form button[type=submit]");
   await waitFor("document.querySelector('.nutrition-back-button')?.textContent.includes('EAN Testdrink')");
   await click(`${sheet} [aria-label="Menü schließen"]`);
+
+  await evaluate(`(${entry}).click()`);
+  await clickButton(selection, "Kopieren");
+  await fill(transfer, "Zieldatum", "2024-01-02");
+  await fill(transfer, "Uhrzeit", "05:45");
+  await clickButton(transfer, "Kopieren");
+  await waitFor(`${dayHeading} === '02.01.2024' && Boolean(${entry}) && !document.querySelector('${transfer}')`);
+  const copyId = Number(await evaluate(`(${entry}).closest('[data-meal-log-id]').dataset.mealLogId`));
+  assert.notEqual(copyId, meal.id);
+  const copy = await request(`/meals/logs/${copyId}`);
+  assert.equal(copy.eaten_at, "2024-01-02T05:45:00");
+  assert.equal(copy.inventory_deducted_at, null);
+  for (const field of ["food_id", "quantity", "unit", "notes"]) assert.equal(copy[field], meal[field], field);
+  assert.equal((await request(`/meals/logs/${meal.id}`)).eaten_at, `${targetDate}T10:15:27`);
+  assert.equal((await request(`/inventory/${stock.id}`)).quantity, bookedStock.quantity);
+
+  await evaluate(`(${entry}).click()`);
+  await clickButton(selection, "Verschieben");
+  await fill(transfer, "Zieldatum", "2024-01-04");
+  await fill(transfer, "Uhrzeit", "23:30");
+  await clickButton(transfer, "Verschieben");
+  await waitFor(`${dayHeading} === '04.01.2024' && Boolean(${entry}) && !document.querySelector('${transfer}')`);
+  assert.equal((await request(`/meals/logs/${copyId}`)).eaten_at, "2024-01-04T23:30:00");
+  assert.equal((await request(`/inventory/${stock.id}`)).quantity, bookedStock.quantity);
+  console.log(`PASS ${width}px tracker selection: edit, copy and move across dates without changing stock`);
 }
 
 async function screenshot(name) {
@@ -1583,6 +1683,10 @@ try {
     await waitFor("document.body.innerText.includes('Kalendertest')");
     await waitFor("!document.querySelector('.loading-bar')");
     await click('[title="Kalorientracker"]');
+    if (width < 760) {
+      await assertNutritionHeaderPinned();
+      console.log("PASS mobile tracker: date and nutrition summary stay directly below the app bar while scrolling");
+    }
     await assertNutritionSheetScroll();
     console.log(`PASS ${width}px tracker add sheet: background stays in place, menu scrolls internally and chevron restores page scrolling`);
     if (width < 760) {

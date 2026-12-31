@@ -424,6 +424,8 @@ type PendingRecipeIngredient = {
   notes?: string | null;
 };
 
+type MealLogTransferMode = "copy" | "move";
+
 type MealForm = {
   kind: "food" | "recipe" | "quick";
   target_id: string;
@@ -626,7 +628,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.81";
+const appVersion = "3.1.82";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -3373,26 +3375,50 @@ export default function App() {
         cancelEditingMealLog();
       }
       await loadData();
+      return true;
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "API-Fehler");
+      return false;
     }
   }
 
-  async function moveMealLog(mealLog: MealLog, date: string, time: string) {
+  async function transferMealLog(mealLog: MealLog, date: string, time: string, mode: MealLogTransferMode) {
     try {
       setApiError(null);
-      await updateMealLog(mealLog.id, {
-        eaten_at: `${date}T${time}:00`,
-      });
-      if (editingMealLogId === mealLog.id) {
-        setMealForm({
-          ...mealForm,
-          time,
+      const seconds = time === getMealLogTime(mealLog)
+        ? String(new Date(mealLog.eaten_at).getSeconds()).padStart(2, "0")
+        : "00";
+      const eatenAt = `${date}T${time}:${seconds}`;
+      if (mode === "copy") {
+        await createMealLog({
+          eaten_at: eatenAt,
+          user_id: mealLog.user_id ?? userId,
+          food_id: mealLog.food_id,
+          recipe_id: mealLog.recipe_id,
+          quantity: mealLog.quantity,
+          unit: mealLog.unit,
+          meal_type: mealLog.meal_type,
+          notes: mealLog.notes,
+          meal_source: mealLog.meal_source,
+          planned_inventory_deduction: mealLog.planned_inventory_deduction,
+          quick_add_name: mealLog.quick_add_name,
+          quick_calories: mealLog.quick_calories,
+          quick_protein: mealLog.quick_protein,
+          quick_fat: mealLog.quick_fat,
+          quick_carbs: mealLog.quick_carbs,
         });
+      } else {
+        await updateMealLog(mealLog.id, { eaten_at: eatenAt });
+        if (editingMealLogId === mealLog.id) {
+          setMealForm((current) => ({ ...current, date, time }));
+        }
       }
-      await loadData();
+      if (date === selectedDate) await loadData();
+      else setSelectedDate(date);
+      return true;
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "API-Fehler");
+      return false;
     }
   }
 
@@ -4866,7 +4892,7 @@ export default function App() {
               runAction(() => deductMealLogInventory(mealLogId))
             }
             onMealPrepChange={updateMealPrepSlot}
-            onMove={moveMealLog}
+            onTransfer={transferMealLog}
             onSubmit={submitMeal}
             onWeightFormChange={setWeightForm}
             onWeightSubmit={submitWeightEntry}
@@ -13047,7 +13073,7 @@ function NutritionPage({
   onEditWeightEntry,
   onFormChange,
   onMealPrepChange,
-  onMove,
+  onTransfer,
   onSubmit,
   onWeightFormChange,
   onWeightSubmit,
@@ -13068,7 +13094,7 @@ function NutritionPage({
   onCancelEdit: () => void;
   onCancelWeightEdit: () => void;
   onDateChange: (value: string) => void;
-  onDelete: (mealLogId: number) => void;
+  onDelete: (mealLogId: number) => Promise<boolean>;
   onDeleteWeightEntry: (id: number) => void;
   onDeductMealLogInventory: (mealLogId: number) => Promise<boolean> | boolean;
   onEdit: (mealLog: MealLog) => void;
@@ -13079,7 +13105,7 @@ function NutritionPage({
     slotId: MealPrepSlotKey,
     value: string,
   ) => Promise<void> | void;
-  onMove: (mealLog: MealLog, date: string, time: string) => void;
+  onTransfer: (mealLog: MealLog, date: string, time: string, mode: MealLogTransferMode) => Promise<boolean>;
   onSubmit: (event?: FormEvent, booking?: { deductInventory: boolean; bookingKey: string }) => Promise<boolean> | boolean;
   onWeightFormChange: (value: WeightForm) => void;
   onWeightSubmit: (event: FormEvent) => void;
@@ -13091,9 +13117,13 @@ function NutritionPage({
   weightForm: WeightForm;
 }) {
   const [draggedMealLogId, setDraggedMealLogId] = useState<number | null>(null);
+  const [revealedMealLogId, setRevealedMealLogId] = useState<number | null>(null);
+  const [deletingMealLogId, setDeletingMealLogId] = useState<number | null>(null);
+  const [selectedMealLogId, setSelectedMealLogId] = useState<number | null>(null);
+  const [transferMode, setTransferMode] = useState<MealLogTransferMode | null>(null);
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const addSheetRef = useRef<HTMLElement | null>(null);
-  const daySwipeStart = useRef<{ x: number; y: number } | null>(null);
+  const nutritionSwipeStart = useRef<{ x: number; y: number; mealLogId: number | null } | null>(null);
   const scannerReturnMode = useRef<"search" | "details">("search");
   const mealSavePending = useRef(false);
   const mealBookingAttempt = useRef<{ signature: string; key: string } | null>(null);
@@ -13110,13 +13140,6 @@ function NutritionPage({
   const [barcodeInventoryItems, setBarcodeInventoryItems] = useState<
     InventoryItemSummary[]
   >([]);
-  const timelineStartSlot = 12;
-  const timelineEndSlot = 44;
-  const timelineSlots = Array.from(
-    { length: timelineEndSlot - timelineStartSlot + 1 },
-    (_, index) => timelineStartSlot + index,
-  );
-  const hourSlots = timelineSlots.filter((slot) => slot % 2 === 0);
   const dayMealLogs = useMemo(
     () =>
       mealLogs
@@ -13133,15 +13156,12 @@ function NutritionPage({
         ),
     [mealLogs, nutrition.user_id, selectedDate],
   );
+  const selectedMealLog = dayMealLogs.find((mealLog) => mealLog.id === selectedMealLogId);
   const mealLogsBySlot = useMemo(() => {
     const groups = new Map<number, MealLog[]>();
 
     for (const mealLog of dayMealLogs) {
       const slot = timeValueToSlot(getMealLogTime(mealLog), 18);
-      if (slot < timelineStartSlot || slot > timelineEndSlot) {
-        continue;
-      }
-
       const logs = groups.get(slot) ?? [];
       logs.push(mealLog);
       groups.set(slot, logs);
@@ -13149,6 +13169,15 @@ function NutritionPage({
 
     return groups;
   }, [dayMealLogs]);
+  // Keep the usual timeline compact and extend it when a day contains an earlier or later entry.
+  const loggedSlots = Array.from(mealLogsBySlot.keys());
+  const timelineStartSlot = Math.min(12, ...loggedSlots.map((slot) => slot - slot % 2));
+  const timelineEndSlot = Math.max(44, ...loggedSlots);
+  const timelineSlots = Array.from(
+    { length: timelineEndSlot - timelineStartSlot + 1 },
+    (_, index) => timelineStartSlot + index,
+  );
+  const hourSlots = timelineSlots.filter((slot) => slot % 2 === 0);
   const draggedMealLog =
     draggedMealLogId === null
       ? null
@@ -13472,10 +13501,18 @@ function NutritionPage({
 
   useEffect(() => {
     if (editingMealLogId !== null) {
+      setRevealedMealLogId(null);
+      setSelectedMealLogId(null);
       setAddSheetOpen(true);
       setSheetMode("details");
     }
   }, [editingMealLogId]);
+
+  useEffect(() => {
+    setRevealedMealLogId(null);
+    setSelectedMealLogId(null);
+    setTransferMode(null);
+  }, [selectedDate, userId]);
 
   function openFoodSearch(slot?: number) {
     setBarcodeFoodOverride(null);
@@ -13502,29 +13539,68 @@ function NutritionPage({
     if (!draggedMealLog) {
       return;
     }
-    onMove(draggedMealLog, selectedDate, timeSlotLabel(slot));
+    void onTransfer(draggedMealLog, selectedDate, timeSlotLabel(slot), "move");
     setDraggedMealLogId(null);
   }
 
-  function startDaySwipe(event: ReactTouchEvent<HTMLElement>) {
+  function startNutritionSwipe(event: ReactTouchEvent<HTMLElement>) {
     const touch = event.touches[0];
-    daySwipeStart.current = event.touches.length === 1 && touch
-      ? { x: touch.clientX, y: touch.clientY }
-      : null;
+    if (event.touches.length !== 1 || !touch) {
+      nutritionSwipeStart.current = null;
+      return;
+    }
+    const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-meal-log-id]") : null;
+    const mealLogId = row ? Number(row.dataset.mealLogId) : null;
+    nutritionSwipeStart.current = { x: touch.clientX, y: touch.clientY, mealLogId };
+    if (mealLogId !== revealedMealLogId) setRevealedMealLogId(null);
   }
 
-  function finishDaySwipe(event: ReactTouchEvent<HTMLElement>) {
-    const start = daySwipeStart.current;
-    daySwipeStart.current = null;
+  function finishNutritionSwipe(event: ReactTouchEvent<HTMLElement>) {
+    const start = nutritionSwipeStart.current;
+    nutritionSwipeStart.current = null;
     if (!start || event.changedTouches.length !== 1) return;
 
     const touch = event.changedTouches[0];
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
+    if (
+      start.mealLogId !== null && Math.hypot(dx, dy) < 12 &&
+      event.target instanceof Element && event.target.closest(".nutrition-swipe-delete")
+    ) {
+      event.preventDefault();
+      void deleteRevealedMealLog(start.mealLogId);
+      return;
+    }
     if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
 
     event.preventDefault();
+    if (start.mealLogId !== null && dx > 0) {
+      setRevealedMealLogId(start.mealLogId);
+      return;
+    }
+    if (start.mealLogId !== null && start.mealLogId === revealedMealLogId) {
+      setRevealedMealLogId(null);
+      return;
+    }
     onDateChange(moveCalendarView(selectedDate, "day", dx < 0 ? 1 : -1));
+  }
+
+  async function deleteRevealedMealLog(id: number) {
+    if (deletingMealLogId !== null) return;
+    setDeletingMealLogId(id);
+    try {
+      if (await onDelete(id)) {
+        setSelectedMealLogId((current) => current === id ? null : current);
+        setRevealedMealLogId((current) => current === id ? null : current);
+      }
+    } finally {
+      setDeletingMealLogId(null);
+    }
+  }
+
+  function selectMealLog(id: number) {
+    setRevealedMealLogId(null);
+    setSelectedMealLogId((current) => current === id ? null : id);
   }
 
   function chooseFood(food: Food) {
@@ -13606,9 +13682,9 @@ function NutritionPage({
     <div className="nutrition-food-log">
       <section
         className="nutrition-log-shell"
-        onTouchCancel={() => { daySwipeStart.current = null; }}
-        onTouchEnd={finishDaySwipe}
-        onTouchStart={startDaySwipe}
+        onTouchCancel={() => { nutritionSwipeStart.current = null; }}
+        onTouchEnd={finishNutritionSwipe}
+        onTouchStart={startNutritionSwipe}
       >
         <div className="nutrition-log-header">
           <div className="nutrition-log-nav">
@@ -13752,70 +13828,85 @@ function NutritionPage({
                     >
                       {logs.map((mealLog) => {
                         const values = getMealLogMacros(mealLog);
+                        const deleteOpen = revealedMealLogId === mealLog.id;
+                        const selected = selectedMealLogId === mealLog.id;
 
                         return (
-                          <article
-                            className={`nutrition-time-entry ${
-                              mealLog.quick_add_name
-                                ? "quick"
-                                : mealLog.food_id
-                                  ? "food"
-                                  : "recipe"
-                            } ${editingMealLogId === mealLog.id ? "editing" : ""}`}
-                            draggable
-                            key={mealLog.id}
-                            onDragEnd={() => setDraggedMealLogId(null)}
-                            onDragStart={() => setDraggedMealLogId(mealLog.id)}
-                          >
-                            <button
-                              className="nutrition-time-entry-main"
-                              onClick={() => onEdit(mealLog)}
-                              type="button"
+                          <div className={`nutrition-entry-swipe${deleteOpen ? " delete-open" : ""}`} data-meal-log-id={mealLog.id} key={mealLog.id}>
+                            {deleteOpen && (
+                              <button
+                                aria-label={`${getMealLogTitle(mealLog)} löschen`}
+                                className="nutrition-swipe-delete"
+                                disabled={deletingMealLogId !== null}
+                                onClick={() => void deleteRevealedMealLog(mealLog.id)}
+                                type="button"
+                              >
+                                <Trash2 size={19} />
+                              </button>
+                            )}
+                            <article
+                              className={`nutrition-time-entry ${
+                                mealLog.quick_add_name
+                                  ? "quick"
+                                  : mealLog.food_id
+                                    ? "food"
+                                    : "recipe"
+                              } ${editingMealLogId === mealLog.id ? "editing" : ""}${selected ? " selected" : ""}`}
+                              draggable
+                              onDragEnd={() => setDraggedMealLogId(null)}
+                              onDragStart={() => setDraggedMealLogId(mealLog.id)}
                             >
-                              <strong>{getMealLogTitle(mealLog)}</strong>
-                              <span>
-                                {getMealLogTime(mealLog)} · {formatMacroLine(values)}
-                                {mealLog.quick_add_name
-                                  ? ""
-                                  : ` · ${formatFractionalQuantity(mealLog.quantity)} ${
-                                      mealLog.unit
-                                    }`}
-                                {mealLog.meal_type ? ` · ${mealLog.meal_type}` : ""}
-                              </span>
-                              {mealLog.planned_inventory_deduction && (
-                                <span
-                                  className={`nutrition-inventory-status ${
-                                    mealLog.inventory_deducted_at ? "booked" : "pending"
-                                  }`}
-                                >
-                                  {mealLog.inventory_deducted_at
-                                    ? "Bestand gebucht"
-                                    : "Bestand geplant"}
+                              <button
+                                aria-pressed={selected}
+                                className="nutrition-time-entry-main"
+                                onClick={() => selectMealLog(mealLog.id)}
+                                type="button"
+                              >
+                                <strong>{selected && <Check className="nutrition-selection-check" aria-hidden="true" size={16} />}{getMealLogTitle(mealLog)}</strong>
+                                <span>
+                                  {getMealLogTime(mealLog)} · {formatMacroLine(values)}
+                                  {mealLog.quick_add_name
+                                    ? ""
+                                    : ` · ${formatFractionalQuantity(mealLog.quantity)} ${
+                                        mealLog.unit
+                                      }`}
+                                  {mealLog.meal_type ? ` · ${mealLog.meal_type}` : ""}
                                 </span>
-                              )}
-                            </button>
-                            {mealLog.planned_inventory_deduction &&
-                              !mealLog.inventory_deducted_at && (
-                                <button
-                                  className="nutrition-card-edit"
-                                  onClick={() =>
-                                    void onDeductMealLogInventory(mealLog.id)
-                                  }
-                                  title="Bestand buchen"
-                                  type="button"
-                                >
-                                  <Check size={17} />
-                                </button>
-                              )}
-                            <button
-                              className="nutrition-card-edit"
-                              onClick={() => onEdit(mealLog)}
-                              title="Bearbeiten"
-                              type="button"
-                            >
-                              <Pencil size={17} />
-                            </button>
-                          </article>
+                                {mealLog.planned_inventory_deduction && (
+                                  <span
+                                    className={`nutrition-inventory-status ${
+                                      mealLog.inventory_deducted_at ? "booked" : "pending"
+                                    }`}
+                                  >
+                                    {mealLog.inventory_deducted_at
+                                      ? "Bestand gebucht"
+                                      : "Bestand geplant"}
+                                  </span>
+                                )}
+                              </button>
+                              {mealLog.planned_inventory_deduction &&
+                                !mealLog.inventory_deducted_at && (
+                                  <button
+                                    className="nutrition-card-edit"
+                                    onClick={() =>
+                                      void onDeductMealLogInventory(mealLog.id)
+                                    }
+                                    title="Bestand buchen"
+                                    type="button"
+                                  >
+                                    <Check size={17} />
+                                  </button>
+                                )}
+                              <button
+                                className="nutrition-card-edit"
+                                onClick={() => onEdit(mealLog)}
+                                title="Bearbeiten"
+                                type="button"
+                              >
+                                <Pencil size={17} />
+                              </button>
+                            </article>
+                          </div>
                         );
                       })}
                     </div>
@@ -13826,7 +13917,18 @@ function NutritionPage({
           ))}
         </div>
 
-        <div className="nutrition-search-actions">
+        {selectedMealLog ? (
+          <div className="nutrition-selection-actions" role="group" aria-label="Aktionen für den ausgewählten Eintrag">
+            <button type="button" className="nutrition-selection-close" aria-label="Auswahl aufheben" onClick={() => setSelectedMealLogId(null)}>
+              <X size={20} />
+            </button>
+            <div className="nutrition-selection-buttons">
+              <button type="button" className="button secondary" onClick={() => onEdit(selectedMealLog)}>Ändern</button>
+              <button type="button" className="button secondary" onClick={() => setTransferMode("copy")}>Kopieren</button>
+              <button type="button" className="button secondary" onClick={() => setTransferMode("move")}>Verschieben</button>
+            </div>
+          </div>
+        ) : <div className="nutrition-search-actions">
           <button
             className="nutrition-search-pill"
             onClick={() => openFoodSearch()}
@@ -13844,8 +13946,24 @@ function NutritionPage({
             <ScanBarcode size={24} />
             <span>EAN</span>
           </button>
-        </div>
+        </div>}
       </section>
+
+      {selectedMealLog && transferMode && (
+        <NutritionTransferDialog
+          mealLog={selectedMealLog}
+          mode={transferMode}
+          onClose={() => setTransferMode(null)}
+          onSubmit={async (date, time) => {
+            const saved = await onTransfer(selectedMealLog, date, time, transferMode);
+            if (saved) {
+              setTransferMode(null);
+              setSelectedMealLogId(null);
+            }
+            return saved;
+          }}
+        />
+      )}
 
       {toolMenuOpen && (
         <ModalBackdrop
@@ -14412,6 +14530,64 @@ function NutritionPage({
         </ModalBackdrop>
       )}
     </div>
+  );
+}
+
+function NutritionTransferDialog({
+  mealLog,
+  mode,
+  onClose,
+  onSubmit,
+}: {
+  mealLog: MealLog;
+  mode: MealLogTransferMode;
+  onClose: () => void;
+  onSubmit: (date: string, time: string) => Promise<boolean>;
+}) {
+  const [date, setDate] = useState(getMealLogDate(mealLog));
+  const [time, setTime] = useState(getMealLogTime(mealLog));
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const action = mode === "copy" ? "Kopieren" : "Verschieben";
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || !date || !time) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      if (!await onSubmit(date, time)) setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <ModalBackdrop className="nutrition-sheet-backdrop nutrition-tool-backdrop" onClose={() => { if (!saving) onClose(); }}>
+      <form className="nutrition-tools-sheet nutrition-transfer-sheet" onSubmit={(event) => void submit(event)}>
+        <div className="nutrition-mealprep-head">
+          <div>
+            <h3>Eintrag {action.toLocaleLowerCase("de-DE")}</h3>
+            <p className="eyebrow">{getMealLogTitle(mealLog)}</p>
+          </div>
+          <button type="button" className="nutrition-sheet-round" aria-label="Schließen" disabled={saving} onClick={onClose}>
+            <X size={20} />
+          </button>
+        </div>
+        <div className="nutrition-transfer-fields">
+          <label className="nutrition-detail-field">
+            <span>Zieldatum</span>
+            <input type="date" required disabled={saving} value={date} onChange={(event) => setDate(event.target.value)} />
+          </label>
+          <label className="nutrition-detail-field">
+            <span>Uhrzeit</span>
+            <input type="time" required disabled={saving} value={time} onChange={(event) => setTime(event.target.value)} />
+          </label>
+        </div>
+        {failed && <p className="notice error" role="alert">Der Eintrag konnte nicht gespeichert werden. Bitte erneut versuchen.</p>}
+        <button type="submit" className="button primary" disabled={saving}>{action}</button>
+      </form>
+    </ModalBackdrop>
   );
 }
 

@@ -4872,7 +4872,8 @@ th {
 .nutrition-time-grid {
   display: grid;
   grid-template-columns: 86px 46px minmax(0, 1fr);
-  grid-template-rows: repeat(33, minmax(30px, auto));
+  grid-template-rows: none;
+  grid-auto-rows: minmax(30px, auto);
   overflow-x: hidden;
   overflow-y: visible;
   max-height: none;
@@ -5024,6 +5025,39 @@ th {
   margin: 4px 4px 10px 8px;
 }
 
+.nutrition-entry-swipe {
+  --nutrition-swipe-offset: 55px;
+  position: relative;
+  min-width: 0;
+  overflow: clip;
+  overflow-clip-margin: 2px;
+}
+
+.nutrition-entry-swipe.delete-open > .nutrition-time-entry {
+  transform: translateX(var(--nutrition-swipe-offset));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nutrition-entry-swipe > .nutrition-time-entry { transition: transform 150ms ease; }
+}
+
+.nutrition-swipe-delete {
+  position: absolute;
+  z-index: 5;
+  top: 50%;
+  left: 3px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--red);
+  border-radius: 10px;
+  background: var(--red-soft);
+  color: var(--red);
+}
+
 .nutrition-time-entry {
   z-index: 4;
   display: grid;
@@ -5056,6 +5090,18 @@ th {
   box-shadow:
     inset 0 0 0 2px rgba(37, 99, 235, 0.72),
     0 10px 20px rgba(24, 33, 47, 0.08);
+}
+
+.nutrition-time-entry.selected {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.nutrition-selection-check {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: text-bottom;
+  color: var(--primary);
 }
 
 .nutrition-time-entry-main {
@@ -5155,6 +5201,47 @@ th {
   margin: 18px 28px;
 }
 
+.nutrition-selection-actions {
+  position: sticky;
+  bottom: 18px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 18px 28px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.nutrition-selection-close {
+  display: grid;
+  flex: 0 0 36px;
+  place-items: center;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface-soft);
+  color: var(--text-strong);
+}
+
+.nutrition-selection-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.nutrition-selection-buttons .button {
+  min-height: 36px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
 .nutrition-search-pill,
 .nutrition-barcode-pill {
   display: grid;
@@ -5192,8 +5279,8 @@ th {
   scrollbar-gutter: stable;
 }
 
-:root:has(.nutrition-add-sheet),
-body:has(.nutrition-add-sheet) {
+:root:has(.nutrition-add-sheet, .nutrition-transfer-sheet),
+body:has(.nutrition-add-sheet, .nutrition-transfer-sheet) {
   overflow: hidden;
   overscroll-behavior: none;
 }
@@ -5341,6 +5428,17 @@ body:has(.nutrition-add-sheet) {
 
 .nutrition-tools-sheet {
   width: min(480px, calc(100% - 32px));
+}
+
+.nutrition-transfer-sheet {
+  max-height: calc(100dvh - 48px);
+  border-radius: 14px;
+}
+
+.nutrition-transfer-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
 }
 
 .nutrition-weight-sheet {
@@ -9134,6 +9232,7 @@ body:has(.nutrition-add-sheet) {
 
   .nutrition-content {
     padding: 0;
+    overflow-x: clip;
   }
 
   .nutrition-content .topbar {
@@ -9170,7 +9269,7 @@ body:has(.nutrition-add-sheet) {
   }
 
   .nutrition-log-header {
-    top: 64px;
+    top: var(--mobile-menu-top);
     gap: 10px;
     padding: 12px 16px 13px;
     border-bottom-color: var(--line);
@@ -9252,7 +9351,7 @@ body:has(.nutrition-add-sheet) {
 
   .nutrition-time-grid {
     grid-template-columns: 64px 40px minmax(0, 1fr);
-    grid-template-rows: repeat(33, minmax(24px, auto));
+    grid-auto-rows: minmax(24px, auto);
     margin-top: 8px;
     padding: 0 12px 0 0;
     background: var(--surface);
@@ -9389,6 +9488,15 @@ body:has(.nutrition-add-sheet) {
     grid-template-columns: minmax(0, 1fr) 48px;
     gap: 7px;
     width: auto;
+    margin: 0;
+  }
+
+  .nutrition-selection-actions {
+    position: fixed;
+    right: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    left: 12px;
+    z-index: 31;
     margin: 0;
   }
 
