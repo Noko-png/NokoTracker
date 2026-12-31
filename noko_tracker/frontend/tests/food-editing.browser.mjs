@@ -434,8 +434,28 @@ async function assertNutritionScannerAndDayNavigation(gramUnit, width) {
     }
   }
 
+  const footerScanCenter = width < 760 ? await evaluate(`(() => {
+    const bounds = document.querySelector(".nutrition-search-actions .nutrition-barcode-pill").getBoundingClientRect();
+    return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
+  })()`) : null;
   await click(".nutrition-hour-add");
-  await click(scanButton);
+  if (footerScanCenter) {
+    const { x, y } = footerScanCenter;
+    await waitFor("Boolean(document.querySelector('.nutrition-sheet-search'))");
+    assert.ok(
+      await evaluate(`Boolean(document.elementFromPoint(${x}, ${y})?.closest('.nutrition-sheet-backdrop > .nutrition-barcode-pill'))`),
+      "The bottom-right scanner must be inside the open dialog and receive the tap",
+    );
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    try {
+      await tap(x, y);
+      await waitFor("Boolean(document.querySelector('.nutrition-add-sheet.scanner-open'))");
+    } finally {
+      await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    }
+  } else {
+    await click(scanButton);
+  }
   await waitFor("window.nokoTestCameraRequests === 2 && Boolean(document.querySelector('.nutrition-scanner-form'))");
   await fill(".nutrition-scanner-form", "EAN-Code", "0012345678905");
   await click(".nutrition-scanner-form button[type=submit]");

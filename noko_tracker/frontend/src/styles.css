@@ -5275,6 +5275,10 @@ th {
   color: var(--text-strong);
 }
 
+.nutrition-sheet-backdrop > .nutrition-barcode-pill {
+  display: none;
+}
+
 :root:has(.nutrition-food-log) {
   scrollbar-gutter: stable;
 }
@@ -9523,6 +9527,26 @@ body:has(.nutrition-add-sheet, .nutrition-transfer-sheet) {
 
   .nutrition-barcode-pill span {
     display: none;
+  }
+
+  .nutrition-sheet-backdrop:has(> .nutrition-barcode-pill) {
+    --nutrition-scan-pill-size: 48px;
+    --nutrition-scan-pill-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    --nutrition-scan-pill-space: calc(var(--nutrition-scan-pill-size) + var(--nutrition-scan-pill-bottom) + 10px);
+  }
+
+  .nutrition-sheet-backdrop > .nutrition-barcode-pill {
+    position: absolute;
+    right: 12px;
+    bottom: var(--nutrition-scan-pill-bottom);
+    z-index: 1;
+    display: grid;
+    width: var(--nutrition-scan-pill-size);
+    height: var(--nutrition-scan-pill-size);
+  }
+
+  .nutrition-sheet-backdrop:has(> .nutrition-barcode-pill) > .nutrition-add-sheet {
+    max-height: min(88dvh, calc(var(--search-editor-height, 100dvh) - 20px), calc(100% - var(--nutrition-scan-pill-space)));
   }
 
   .nutrition-barcode-form {

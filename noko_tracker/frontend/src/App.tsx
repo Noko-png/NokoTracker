@@ -628,7 +628,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.82";
+const appVersion = "3.1.83";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -13678,6 +13678,20 @@ function NutritionPage({
     }
   }
 
+  const barcodePill = (
+    <button
+      aria-label="Barcode scannen"
+      className="nutrition-barcode-pill"
+      disabled={mealSaving}
+      onClick={openBarcodeScanner}
+      onMouseDown={(event) => event.preventDefault()}
+      type="button"
+    >
+      <ScanBarcode size={24} />
+      <span>EAN</span>
+    </button>
+  );
+
   return (
     <div className="nutrition-food-log">
       <section
@@ -13937,15 +13951,7 @@ function NutritionPage({
             <Search size={24} />
             <span>Lebensmittel suchen</span>
           </button>
-          <button
-            aria-label="Barcode scannen"
-            className="nutrition-barcode-pill"
-            onClick={openBarcodeScanner}
-            type="button"
-          >
-            <ScanBarcode size={24} />
-            <span>EAN</span>
-          </button>
+          {!addSheetOpen && barcodePill}
         </div>}
       </section>
 
@@ -14527,6 +14533,7 @@ function NutritionPage({
               </form>
             )}
           </section>
+          {sheetMode !== "scanner" && barcodePill}
         </ModalBackdrop>
       )}
     </div>

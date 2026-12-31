@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.83
+
+- Das Scanner-Symbol unten rechts öffnet den EAN-Scanner auch bei geöffnetem Eintragsmenü im mobilen Kalorientracker.
+
 ## 3.1.82
 
 - Auf dem Handy sitzt die Datums- und Nährwertleiste des Kalorientrackers beim Scrollen direkt unter der Menüleiste.
