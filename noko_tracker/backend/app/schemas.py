@@ -1520,6 +1520,8 @@ class EnergyBalanceRead(BaseModel):
     expenditure_kcal: float | None
     start_trend_kg: float | None
     current_trend_kg: float | None
+    start_trend_day: date | None
+    current_trend_day: date | None
     kcal_per_kg: int
     history: list[WeightHistoryDay]
 

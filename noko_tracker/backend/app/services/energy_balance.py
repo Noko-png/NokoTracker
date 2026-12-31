@@ -28,7 +28,7 @@ def calculate_energy_balance(
         models.WeightTrendEntry.day <= as_of,
     )
     if history_start is not None:
-        first_day = min(start, history_start)
+        first_day = min(start - timedelta(days=WINDOW_DAYS), history_start)
         measured_from = datetime.combine(first_day - timedelta(days=WINDOW_DAYS - 1), time.min)
         weight_query = weight_query.filter(models.WeightEntry.measured_at >= measured_from)
         trend_query = trend_query.filter(models.WeightTrendEntry.day >= first_day)
@@ -68,11 +68,19 @@ def calculate_energy_balance(
     ):
         intake_by_day[log.eaten_at.date()] += calculate_meal_log_nutrition(log)["calories"]
     intake = mean(intake_by_day.values()) if intake_by_day else None
-    start_trend = history[start].trend_kg
-    current_trend = history[as_of].trend_kg
+    def latest_trend(day):
+        cutoff = day - timedelta(days=WINDOW_DAYS)
+        candidates = [row for row in history.values() if cutoff <= row.day <= day and row.trend_kg is not None]
+        return candidates[-1] if candidates else None
+
+    start_row = latest_trend(start)
+    current_row = latest_trend(as_of)
+    start_trend = start_row.trend_kg if start_row else None
+    current_trend = current_row.trend_kg if current_row else None
+    elapsed_days = (current_row.day - start_row.day).days if start_row and current_row else 0
     expenditure = None
-    if intake is not None and start_trend is not None and current_trend is not None:
-        candidate = intake - (current_trend - start_trend) * KCAL_PER_KG / WINDOW_DAYS
+    if intake is not None and elapsed_days > 0:
+        candidate = intake - (current_trend - start_trend) * KCAL_PER_KG / elapsed_days
         if candidate > 0:
             expenditure = candidate
     return schemas.EnergyBalanceRead(
@@ -83,6 +91,8 @@ def calculate_energy_balance(
         expenditure_kcal=expenditure,
         start_trend_kg=start_trend,
         current_trend_kg=current_trend,
+        start_trend_day=start_row.day if start_row else None,
+        current_trend_day=current_row.day if current_row else None,
         kcal_per_kg=KCAL_PER_KG,
         history=[
             row for row in history.values()

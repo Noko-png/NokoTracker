@@ -104,10 +104,11 @@ export function NutritionTestCards({ profile, onSaved }: { profile: User; onSave
           <div><dt>Für das Ziel nötig pro Tag</dt><dd>{balanceLabel(goalBalance)}</dd></div>
           <div><dt>Vorgeschlagene Aufnahme pro Tag</dt><dd>{kcal(targetCalories)}</dd></div>
         </dl>
+        {expenditure !== null && balance.start_trend_day && balance.current_trend_day && <p className="nutrition-test-muted">Trendgewichte vom {formatDate(balance.start_trend_day)} und {formatDate(balance.current_trend_day)} als Grundlage der Verbrauchsschätzung.</p>}
         {balance.nutrition_days === 0 && <p className="nutrition-test-muted">Für eine Verbrauchsschätzung braucht es mindestens einen erfassten Ernährungstag im Zeitraum.</p>}
         {balance.nutrition_days > 0 && expenditure === null && <p className="nutrition-test-muted">
-          {balance.start_trend_kg === null || trend === null
-            ? "Für die Verbrauchsschätzung fehlt Trendgewicht am Anfang oder Ende des Zeitraums."
+          {balance.start_trend_kg === null || trend === null || balance.start_trend_day === balance.current_trend_day
+            ? "Für die Verbrauchsschätzung werden zwei Trendgewichte an unterschiedlichen Tagen benötigt."
             : "Aus diesen Daten ergibt sich kein positiver Energieverbrauch."}
         </p>}
         {goalBalance !== null && expenditure !== null && targetCalories === null && <p className="nutrition-test-muted">Mit diesem Ziel und Datum ergibt sich kein positives Kalorienziel.</p>}

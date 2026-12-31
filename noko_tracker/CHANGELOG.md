@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.85
+
+- Das dynamische Kalorienziel berücksichtigt verfügbare Trendgewichte bei fehlenden Tageswerten.
+
+
 ## 3.1.84
 
 - Drag-and-drop im Kalorientracker entfällt. Einträge lassen sich über „Verschieben“ in der Aktionsleiste neu terminieren.

@@ -64,6 +64,39 @@ class EnergyBalanceTests(unittest.TestCase):
         self.assertEqual(result.history[-1].trend_source, "calculated")
         self.assertIsNone(result.history[-2].trend_kg)
 
+    def test_missing_today_trend_uses_latest_available_day_and_its_actual_interval(self):
+        self.today = date(2026, 12, 31)
+        self.start = self.today - timedelta(days=7)
+        self.db.add_all([
+            models.WeightTrendEntry(user_id=1, day=self.start, weight_kg=82.73),
+            models.WeightTrendEntry(user_id=1, day=self.today - timedelta(days=1), weight_kg=82.91),
+            self.log(self.start, 2191),
+        ])
+        self.db.commit()
+        for history_days in (0, 1, 30):
+            result = calculate_energy_balance(self.db, 1, self.today, history_days)
+            self.assertEqual(result.start_trend_day, self.start)
+            self.assertEqual(result.current_trend_day, self.today - timedelta(days=1))
+            self.assertAlmostEqual(result.expenditure_kcal, 2191 - (82.91 - 82.73) * 7700 / 6)
+
+    def test_outdated_or_identical_trend_dates_do_not_produce_an_estimate(self):
+        self.db.add_all([
+            models.WeightTrendEntry(user_id=1, day=self.start - timedelta(days=8), weight_kg=80),
+            models.WeightTrendEntry(user_id=1, day=self.start, weight_kg=79),
+            self.log(self.start, 2000),
+        ])
+        self.db.commit()
+        result = calculate_energy_balance(self.db, 1, self.today, 1)
+        self.assertEqual(result.start_trend_day, self.start)
+        self.assertEqual(result.current_trend_day, self.start)
+        self.assertIsNone(result.expenditure_kcal)
+        self.db.delete(self.db.query(models.WeightTrendEntry).filter_by(day=self.start).one())
+        self.db.commit()
+        result = calculate_energy_balance(self.db, 1, self.today, 1)
+        self.assertIsNone(result.start_trend_kg)
+        self.assertIsNone(result.current_trend_kg)
+        self.assertIsNone(result.expenditure_kcal)
+
     def test_entire_history_does_not_change_the_seven_day_window(self):
         old_day = self.today - timedelta(days=1500)
         self.db.add_all([

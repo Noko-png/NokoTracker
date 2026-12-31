@@ -1184,6 +1184,8 @@ export type EnergyBalance = {
   nutrition_days: number;
   intake_kcal: number | null;
   expenditure_kcal: number | null;
+  start_trend_day: string | null;
+  current_trend_day: string | null;
   start_trend_kg: number | null;
   current_trend_kg: number | null;
   kcal_per_kg: number;
