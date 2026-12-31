@@ -628,7 +628,7 @@ const macroMeta: Array<{
   { key: "carbs", label: "Kohlenhydrate", unit: "g", tone: "red" },
 ];
 
-const appVersion = "3.1.83";
+const appVersion = "3.1.84";
 const maxRecipeSpices = 100;
 const updateSourceLabel = "main / github.com/Noko-png/NokoTracker";
 
@@ -13116,7 +13116,6 @@ function NutritionPage({
   weightEntries: WeightEntry[];
   weightForm: WeightForm;
 }) {
-  const [draggedMealLogId, setDraggedMealLogId] = useState<number | null>(null);
   const [revealedMealLogId, setRevealedMealLogId] = useState<number | null>(null);
   const [deletingMealLogId, setDeletingMealLogId] = useState<number | null>(null);
   const [selectedMealLogId, setSelectedMealLogId] = useState<number | null>(null);
@@ -13178,10 +13177,6 @@ function NutritionPage({
     (_, index) => timelineStartSlot + index,
   );
   const hourSlots = timelineSlots.filter((slot) => slot % 2 === 0);
-  const draggedMealLog =
-    draggedMealLogId === null
-      ? null
-      : mealLogs.find((mealLog) => mealLog.id === draggedMealLogId) ?? null;
   const today = getLocalDate();
   const yesterday = getLocalDate(addDays(dateFromLocalValue(today), -1));
   const dateTitle =
@@ -13535,14 +13530,6 @@ function NutritionPage({
     openFoodSearch(slot);
   }
 
-  function dropMealLog(slot: number) {
-    if (!draggedMealLog) {
-      return;
-    }
-    void onTransfer(draggedMealLog, selectedDate, timeSlotLabel(slot), "move");
-    setDraggedMealLogId(null);
-  }
-
   function startNutritionSwipe(event: ReactTouchEvent<HTMLElement>) {
     const touch = event.touches[0];
     if (event.touches.length !== 1 || !touch) {
@@ -13782,13 +13769,9 @@ function NutritionPage({
         <div className="nutrition-time-grid">
           {timelineSlots.map((slot) => (
             <div
-              className={`nutrition-drop-slot ${slot % 2 !== 0 ? "half" : ""}`}
+              aria-hidden="true"
+              className={`nutrition-slot-line ${slot % 2 !== 0 ? "half" : ""}`}
               key={`nutrition-slot-${slot}`}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => {
-                event.preventDefault();
-                dropMealLog(slot);
-              }}
               style={{
                 gridColumn: 3,
                 gridRow: slot - timelineStartSlot + 1,
@@ -13804,11 +13787,6 @@ function NutritionPage({
                 <div
                   className={`nutrition-hour-row ${logs.length > 0 ? "has-entries" : ""}`}
                   key={`nutrition-hour-${slot}`}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    dropMealLog(slot);
-                  }}
                   style={{ gridRow: slot - timelineStartSlot + 1 }}
                 >
                   <span className="nutrition-hour-label">{timeSlotLabel(slot)}</span>
@@ -13866,9 +13844,6 @@ function NutritionPage({
                                     ? "food"
                                     : "recipe"
                               } ${editingMealLogId === mealLog.id ? "editing" : ""}${selected ? " selected" : ""}`}
-                              draggable
-                              onDragEnd={() => setDraggedMealLogId(null)}
-                              onDragStart={() => setDraggedMealLogId(mealLog.id)}
                             >
                               <button
                                 aria-pressed={selected}

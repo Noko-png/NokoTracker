@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.84
+
+- Drag-and-drop im Kalorientracker entfällt. Einträge lassen sich über „Verschieben“ in der Aktionsleiste neu terminieren.
+
 ## 3.1.83
 
 - Das Scanner-Symbol unten rechts öffnet den EAN-Scanner auch bei geöffnetem Eintragsmenü im mobilen Kalorientracker.

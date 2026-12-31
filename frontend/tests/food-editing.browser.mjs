@@ -327,6 +327,7 @@ async function assertNutritionScannerAndDayNavigation(gramUnit, width) {
   await click('[title="Kalorientracker"]');
   await clickButton(".topbar-actions", "Aktualisieren");
   await waitFor(`Boolean(${entry})`);
+  assert.equal(await evaluate(`(${entry}).closest("article").draggable`), false);
   await evaluate(`(${entry}).click()`);
   await clickButton(selection, "Ändern");
   await waitFor(`document.querySelector('${dateInput}')?.value === ${JSON.stringify(today)}`);
